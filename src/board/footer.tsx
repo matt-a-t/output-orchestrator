@@ -20,11 +20,18 @@ export function Footer({ busy, message, confirming, width, hidden, children }: P
 	return (
 		<Box marginTop={1} flexDirection="column" display={hidden ? 'none' : 'flex'}>
 			{children}
-			{busy ? (
-				<Text color="cyan">{busy}…</Text>
-			) : (
-				<Text color={messageColor(message, confirming)}>{message}</Text>
-			)}
+			{/* Always one line, blank or not, so a message coming or going never moves the board above it. */}
+			<Box height={1} flexShrink={0}>
+				{busy ? (
+					<Text color="cyan" wrap="truncate-end">
+						{busy}…
+					</Text>
+				) : (
+					<Text color={messageColor(message, confirming)} wrap="truncate-end">
+						{message}
+					</Text>
+				)}
+			</Box>
 			{/* The way into every other key, kept in the corner so it's always in the same place. */}
 			<Box justifyContent="space-between" width={width}>
 				<Text dimColor wrap="truncate-end">

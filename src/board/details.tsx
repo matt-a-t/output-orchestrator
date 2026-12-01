@@ -250,7 +250,12 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 			<Box flexDirection="column" flexGrow={1} borderStyle="round" borderDimColor paddingX={1} overflow="hidden">
 				{body()}
 			</Box>
-			<Text color={messageColor(message)}>{working ? `… ${working}` : message || (changes ? '⚠ Unsaved changes: a saves them' : '')}</Text>
+			{/* One line whether or not there's a message, so the box above keeps its size. */}
+			<Box height={1} flexShrink={0}>
+				<Text color={messageColor(message)} wrap="truncate-end">
+					{working ? `… ${working}` : message || (changes ? '⚠ Unsaved changes: a saves them' : '')}
+				</Text>
+			</Box>
 			<Text dimColor wrap="truncate">
 				{keys}
 			</Text>
