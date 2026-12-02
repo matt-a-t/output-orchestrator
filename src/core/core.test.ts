@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadState, saveState } from '../state.js';
 import { fixture } from '../testHelpers.js';
@@ -8,7 +8,10 @@ import { BoardCore } from './core.js';
 
 const core = (threads = [{ id: '1', column: 'active' as const }]) => {
 	const { dir } = fixture(threads);
-	return new BoardCore(dir);
+	// Its own home project, so starting it never runs git in the real ~.
+	const home = join(dir, 'home');
+	mkdirSync(home);
+	return new BoardCore(dir, { home });
 };
 
 test('the core tells its listeners about each change, with a new snapshot', () => {
@@ -183,4 +186,12 @@ test("the core's loops ask the attached board, and with none decline, saying so"
 	// Messages go to every client, attached or not.
 	c.board.setMessage('hello');
 	assert.equal(said.at(-1), 'hello');
+});
+
+test('a core stopped before it started stays stopped', () => {
+	const c = core();
+	c.stop();
+	c.start();
+	// Nothing to see: the test would hang on a poll left running.
+	assert.equal(c.state().projects.find(p => p.name === 'home')?.path, join(c.dir, 'home'));
 });

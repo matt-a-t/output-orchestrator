@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { github } from '../github.js';
-import { prPollDue } from './watchers.js';
+import { prPollDue } from './polls.js';
 
 test('a PR is checked on the first poll, then once its host allows another', () => {
 	const every = 15 * 60_000;

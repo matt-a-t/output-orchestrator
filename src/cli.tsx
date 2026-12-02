@@ -197,10 +197,11 @@ if (cmd === 'project') {
 	writeOoSkill();
 	claimBoard();
 	const core = new BoardCore();
-	core.start();
 	// Rewrite only the lines that changed: redrawing the whole full-screen frame on each keystroke flashes.
 	const ink = render(<App core={core} />, { stdin: mouseStdin(), incrementalRendering: true });
 	reportMouse();
+	// After the first paint: the first statuses poll reads the whole events file.
+	setImmediate(() => core.start());
 	await ink.waitUntilExit();
 	// Stops the polls and loops, saving changes made in the last tick before quitting.
 	core.stop();

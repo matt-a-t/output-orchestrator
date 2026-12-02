@@ -5,6 +5,7 @@ import { compactedSince, quietThreads, worthCompacting } from '../idle.js';
 import { claudeShellRunning, pasteInto, processList, threadWindowName, windowInfo } from '../tmux.js';
 import { contextUse, formatTokens } from '../transcripts.js';
 import type { Thread } from '../state.js';
+import type { BoardCore } from '../core/core.js';
 import type { Board } from './board.js';
 import { closeClaude } from './claude.js';
 import { threadRunning } from '../commands.js';
@@ -18,7 +19,8 @@ const COMPACT_TIMEOUT = 10 * 60_000;
  * Every minute, close the windows of threads quietThreads picks whose claude has no shell still running,
  * compacting the ones worthCompacting picks first and closing them once that's done.
  */
-export function startIdleClose(board: Board): () => void {
+export function startIdleClose(core: BoardCore): () => void {
+	const { board } = core;
 	let checking = false;
 	// Threads told to /compact before closing: thread id → when.
 	const compacting = new Map<string, number>();

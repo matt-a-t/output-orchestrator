@@ -235,14 +235,15 @@ export function ensureDataDir(dir = DATA_DIR): void {
 	chmodSync(dir, 0o700);
 }
 
-export function loadState(file = STATE_FILE): State {
+/** The state in `file`, with the home project (at `home`) added if it's missing. */
+export function loadState(file = STATE_FILE, home = homedir()): State {
 	let raw: string;
 	try {
 		raw = readFileSync(file, 'utf8');
 	} catch {
-		return withHome({ version: 1, projects: [], threads: [] });
+		return withHome({ version: 1, projects: [], threads: [] }, home);
 	}
-	return withHome(StateSchema.parse(JSON.parse(raw)));
+	return withHome(StateSchema.parse(JSON.parse(raw)), home);
 }
 
 /** Whether `project` is the built-in one at the home directory. */

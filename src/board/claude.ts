@@ -238,10 +238,11 @@ export const claudeKeys: Binding[] = [
  * saved and its claude stopped, swap that claude for a fresh one on the plan and checkpoints. If it went on
  * to start a checkpoint anyway, it's left to carry on.
  */
-export function startFreshStarts(core: BoardCore, board: Board): () => void {
+export function startFreshStarts(core: BoardCore): () => void {
+	const { board } = core;
 	// Threads being restarted right now, so they're only restarted once.
 	const starting = new Set<string>();
-	return core.watch(() => [core.state(), core.statuses()], () => {
+	return core.watch(() => [core.state(), core.statuses(), core.liveWindows()], () => {
 		const state = core.state();
 		const statuses = core.statuses();
 		for (const thread of state.threads) {

@@ -262,7 +262,8 @@ export function toggleLocal(board: Board, thread: Thread) {
  * Moves asked for while the thread's claude was working run once its turn ends (a permission prompt is still mid-turn),
  * and once any job the thread has running ends.
  */
-export function startPendingLocal(core: BoardCore, board: Board): () => void {
+export function startPendingLocal(core: BoardCore): () => void {
+	const { board } = core;
 	return core.watch(() => [core.statuses(), core.jobs()], () => {
 		const statuses = core.statuses();
 		const jobs = core.jobs();

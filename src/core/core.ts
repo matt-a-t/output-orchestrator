@@ -1,19 +1,19 @@
 // The board's runtime, apart from any way of showing it: the state, saved whenever it changes, and the
 // live data the polls keep. Clients (the terminal board) read it through a snapshot and `subscribe`.
 
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { boardOn, type Board, type BoardUi } from '../board/board.js';
-import { startContainerSweep } from '../board/containers.js';
+import { sweepContainers } from '../board/containers.js';
 import { startFreshStarts } from '../board/claude.js';
 import { startIdleClose } from '../board/idle.js';
 import { jobTracker, type Job, type Jobs } from '../board/jobs.js';
 import { startPendingLocal } from '../board/local.js';
 import { startMessageDelivery } from '../board/messages.js';
-import { checkPr } from '../board/pr.js';
 import { startRequests } from '../board/requests.js';
 import type { RunStatus } from '../commands.js';
 import type { PrStatus } from '../prHost.js';
-import { COLUMNS, DATA_DIR, hidden, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
+import { COLUMNS, DATA_DIR, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
 import { setColumn, type Store } from '../threads.js';
 import {
@@ -25,8 +25,7 @@ import {
 	startTmux,
 	startUnreviewed,
 	unreviewedChecker,
-	type Stop,
-} from '../board/watchers.js';
+} from './polls.js';
 
 /** What a client draws from: replaced (never changed) whenever anything in it changes. */
 export type Snapshot = {
@@ -58,6 +57,10 @@ export class BoardCore {
 	readonly file: string;
 	/** The claude hooks' events (see status.ts). */
 	readonly eventsFile: string;
+	/** Where the built-in home project is. */
+	readonly home: string;
+	/** Once stopped, a core stays stopped. */
+	#stopped = false;
 	#state: State;
 	#snapshot: Snapshot;
 	#listeners = new Set<() => void>();
@@ -65,7 +68,7 @@ export class BoardCore {
 	/** The state file as this core last wrote it, so the file watcher can tell its own writes from others'. */
 	saved: Saved | null = null;
 	#saving = false;
-	#stops: Stop[] = [];
+	#stops: (() => void)[] = [];
 	// When each thread's status last changed (ms), so quiet claudes can be closed after a while.
 	readonly statusSince = new Map<string, number>();
 	// How many times each thread's claude has started this run, so waking can wait for the one it starts.
@@ -88,7 +91,7 @@ export class BoardCore {
 			if (client) return client.ask(question, yes, no);
 			this.say(`⚠ ${question} — no board open to answer, so not done`);
 		},
-		shown: () => this.#client?.().shown() ?? this.#state.threads.filter(t => !hidden(t.column)),
+		shown: () => this.#client?.().shown() ?? [],
 		shownColumns: () => this.#client?.().shownColumns() ?? COLUMNS,
 		showAtEnd: column => this.#client?.().showAtEnd(column),
 		openDetails: (thread, tab) => this.#client?.().openDetails(thread, tab),
@@ -96,12 +99,13 @@ export class BoardCore {
 	/** The board the core's loops act on. */
 	readonly board: Board;
 
-	/** The board kept in `dir` (DATA_DIR unless a test gives its own). */
-	constructor(dir = DATA_DIR) {
+	/** The board kept in `dir`, with its home project at `home` (DATA_DIR and ~, unless a test gives its own). */
+	constructor(dir = DATA_DIR, { home = homedir() } = {}) {
 		this.dir = dir;
+		this.home = home;
 		this.file = join(dir, 'state.json');
 		this.eventsFile = join(dir, 'events.jsonl');
-		this.#state = loadState(this.file);
+		this.#state = loadState(this.file, home);
 		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map() };
 		this.recheck = unreviewedChecker(this);
 		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
@@ -110,28 +114,28 @@ export class BoardCore {
 		this.#scheduleSave();
 	}
 
-	/** Start the polls and the loops that act on what they see, until `stop`. */
+	/** Start the polls and the loops that act on what they see, until `stop` (after which it does nothing, e.g. when the board quit before it started). */
 	start(): void {
-		if (this.#stops.length) return;
-		const board = this.board;
+		if (this.#stops.length || this.#stopped) return;
 		restoreCarried(this);
+		sweepContainers(this);
 		this.#stops = [
 			startStateFile(this),
 			startStatuses(this),
 			startTmux(this),
 			startUnreviewed(this),
-			startPrPoll(this, thread => checkPr(board, thread)),
-			startRequests(this, board),
-			startIdleClose(board),
-			startMessageDelivery(this, board),
-			startFreshStarts(this, board),
-			startPendingLocal(this, board),
-			startContainerSweep(this, board),
+			startPrPoll(this),
+			startRequests(this),
+			startIdleClose(this),
+			startMessageDelivery(this),
+			startFreshStarts(this),
+			startPendingLocal(this),
 		];
 	}
 
 	/** Stop every poll and watcher, saving anything not yet saved. */
 	stop(): void {
+		this.#stopped = true;
 		for (const stop of this.#stops) stop();
 		this.#stops = [];
 		this.flush();

@@ -3,14 +3,14 @@
 
 import { containerProject, knownPorts, publishedPorts, removeContainer, strayContainers, threadContainers } from '../container.js';
 import type { BoardCore } from '../core/core.js';
-import type { Board } from './board.js';
 import { restoreForwards } from './local.js';
 
 /** Once, as the board starts. Redraws when it's found the ports, for the cards. No docker means nothing to do. */
-export function startContainerSweep(core: BoardCore, board: Board): () => void {
+export function sweepContainers(core: BoardCore): void {
+	const { board } = core;
 	const { threads, projects } = board.state();
 	// Only worth a docker call if some project uses containers.
-	if (!projects.some(p => containerProject(p))) return () => {};
+	if (!projects.some(p => containerProject(p))) return;
 	void (async () => {
 		const containers = await threadContainers();
 		const stray = strayContainers(containers, threads, projects);
@@ -20,6 +20,4 @@ export function startContainerSweep(core: BoardCore, board: Board): () => void {
 		if (stray.length) board.setMessage(`Removed ${stray.length} container${stray.length === 1 ? '' : 's'} no thread needs any more`);
 		core.setLive();
 	})().catch(() => {});
-	// Nothing to stop: it runs once, and what it finds is kept either way.
-	return () => {};
 }

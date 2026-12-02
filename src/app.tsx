@@ -6,7 +6,7 @@ import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
 import { boardOn, type BoardUi } from './board/board.js';
 import type { BoardCore } from './core/core.js';
-import { useCore } from './core/useCore.js';
+import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';

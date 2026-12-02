@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { execa } from 'execa';
-import type { Board } from './board/board.js';
+import { boardOn, type Board, type BoardData, type BoardUi } from './board/board.js';
 import { jobTracker } from './board/jobs.js';
 import type { PrStatus } from './prHost.js';
 import { COLUMNS, saveState, type State, type Thread } from './state.js';
@@ -60,8 +60,9 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 	let merge: Record<string, PrStatus> = {};
 	const messages: string[] = [];
 	const setState: Board['setState'] = next => void (current = typeof next === 'function' ? next(current) : next);
-	const { jobs, startJob } = jobTracker(message => void messages.push(message));
-	return {
+	const say = (message: string) => void messages.push(message);
+	const { jobs, startJob } = jobTracker(say);
+	const data: BoardData = {
 		store: { get: () => current, update: fn => void (current = fn(current)) },
 		state: () => current,
 		setState,
@@ -77,26 +78,19 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		recheckUnreviewed: () => {},
 		setMerge: next => void (merge = typeof next === 'function' ? next(merge) : next),
 		pendingLocal: new Map(),
-		setMessage: message => void messages.push(message),
-		setBusy: () => {},
-		run: async fn => {
-			try {
-				await fn();
-			} catch (err) {
-				messages.push(`✗ ${err instanceof Error ? err.message : String(err)}`);
-			}
-		},
 		jobs,
 		startJob,
-		ask: question => void messages.push(question),
+	};
+	const ui: BoardUi = {
+		setMessage: say,
+		setBusy: () => {},
+		ask: question => say(question),
 		shown: () => current.threads,
 		shownColumns: () => COLUMNS,
 		showAtEnd: () => {},
 		openDetails: () => {},
-		...overrides,
-		messages,
-		merge: () => merge,
 	};
+	return { ...boardOn({ ...data, ...overrides }, { ...ui, ...overrides }), ...overrides, messages, merge: () => merge };
 }
 
 /** Run git in `cwd`, with an identity so commits work anywhere. */

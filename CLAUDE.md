@@ -22,12 +22,12 @@ project checkout, never the worktree, which the container can write.
 
 The board's runtime is `BoardCore` (`src/core/core.ts`), plain TS with no React or Ink. It holds the state (saving it
 on change, so history.jsonl sees every write), the live data the polls keep (statuses, windows, runs, unreviewed,
-merge, jobs), and `start()`/`stop()` for every poll and loop. The polls (`board/watchers.ts`) and the loops that act
-on them (requests, idle close, message delivery, fresh starts, pending Local, the container sweep) are `start*`
-functions that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
+merge, jobs), and `start()`/`stop()` for every poll and loop. The polls (`core/polls.ts`) and the loops that act on
+them (requests, idle close, message delivery, fresh starts, pending Local in `board/`) are `start*(core)` functions
+that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
 
-Clients read a `snapshot()` and `subscribe` to changes; the terminal board does it with `useCore` (app.tsx keeps
-only cursor, filter, search, screens, message and busy). The actions in `board/` take a `Board`: the core's data plus
+Clients read a `snapshot()` and `subscribe` to changes; the terminal board does it with `board/useCore.ts`, and
+app.tsx keeps only cursor, filter, search, screens, message and busy. The actions in `board/` take a `Board`: the core's data plus
 the `BoardUi` of whichever client runs them (`boardOn`). The core's loops use the core's own `ui`, which sends
 messages to every client (`say`/`onSay`) and hands questions and the busy line to the attached client
 (`attach`). Keep React and Ink out of `src/core/` and the `start*` functions: a server process will run them without

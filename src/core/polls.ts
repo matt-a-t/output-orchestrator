@@ -2,29 +2,33 @@
 // Each `start*` starts its poll and returns the function that stops it.
 
 import { unwatchFile, watchFile } from 'node:fs';
-import { tmuxSnapshot } from '../commands.js';
+import { tmuxSnapshot, type RunStatus } from '../commands.js';
 import { isDirty, restoreChanges } from '../git.js';
 import { prHost } from '../prHost.js';
-import { loadState, stillSaved, type Thread } from '../state.js';
+import { loadState, stillSaved } from '../state.js';
 import { EventReader, fromThreadDir, nextStatus, type Status } from '../status.js';
 import { threadDir } from '../threads.js';
-import type { BoardCore } from '../core/core.js';
-import { CHECK_CONCURRENCY, SWEEP_INTERVAL, eachLimited, settled, threadsToCheck } from './unreviewed.js';
-
-export type Stop = () => void;
+import { checkPr } from '../board/pr.js';
+import { CHECK_CONCURRENCY, SWEEP_INTERVAL, eachLimited, settled, threadsToCheck } from '../board/unreviewed.js';
+import type { BoardCore } from './core.js';
 
 /**
  * Reload the core's state when something else writes the state file, e.g. `oo project add` from another shell.
  * (The core saves it whenever it changes.)
  */
-export function startStateFile(core: BoardCore): Stop {
+export function startStateFile(core: BoardCore): () => void {
 	// watchFile stats the file; only a write by something else is worth reading the whole file for.
 	const poll = (curr: { mtimeMs: number; size: number }) => {
 		// A zeroed stat: the file's gone (mid-rename, or deleted), so there's nothing to load.
 		if (curr.mtimeMs === 0 || stillSaved(core.saved, curr)) return;
+		let state;
 		try {
-			core.setState(loadState(core.file));
-		} catch {}
+			state = loadState(core.file, core.home);
+		} catch {
+			// Mid-write by something else, or broken: the next write will do.
+			return;
+		}
+		core.setState(state);
 	};
 	watchFile(core.file, { interval: 1000 }, poll);
 	return () => unwatchFile(core.file, poll);
@@ -42,7 +46,7 @@ export function restoreCarried(core: BoardCore): void {
  * `sessionStarts` counts how many times each thread's claude has started this run, so waking can wait for the one it starts.
  * `statusSince` is when each thread's status last changed (ms), from the events' own times, so it holds across a board restart.
  */
-export function startStatuses(core: BoardCore): Stop {
+export function startStatuses(core: BoardCore): () => void {
 	const reader = new EventReader(core.eventsFile);
 	// Folded into here as they're read, rather than in one update, so statusSince sees each change.
 	const latest: Record<string, Status> = {};
@@ -93,13 +97,20 @@ export const refreshTmux = (core: BoardCore): Promise<void> =>
 		.then(({ windows, runs }) => {
 			const prev = core.liveWindows();
 			const sameWindows = prev.size === windows.length && windows.every(w => prev.has(w));
-			const sameRuns = JSON.stringify([...runs]) === JSON.stringify([...core.runs()]);
+			const sameRuns = sameRunStatuses(core.runs(), runs);
 			if (!sameWindows || !sameRuns) core.setLive({ ...(!sameWindows && { liveWindows: new Set(windows) }), ...(!sameRuns && { runs }) });
 		})
 		.catch(() => {});
 
+const sameRunStatuses = (a: Map<string, RunStatus>, b: Map<string, RunStatus>) =>
+	a.size === b.size &&
+	[...a].every(([name, x]) => {
+		const y = b.get(name);
+		return !!y && x.running === y.running && x.attached === y.attached && (x.running || y.running || x.exit === y.exit);
+	});
+
 /** Poll tmux (refreshTmux) every 2s. */
-export function startTmux(core: BoardCore): Stop {
+export function startTmux(core: BoardCore): () => void {
 	void refreshTmux(core);
 	const timer = setInterval(() => void refreshTmux(core), 2000);
 	return () => clearInterval(timer);
@@ -143,20 +154,21 @@ export function unreviewedChecker(core: BoardCore): (ids: string[] | 'all') => P
  * every thread whose files can change is swept every SWEEP_INTERVAL, for edits made outside claude.
  * (The board's own git actions recheck a thread themselves, with `recheckUnreviewed`.)
  */
-export function startUnreviewed(core: BoardCore): Stop {
+export function startUnreviewed(core: BoardCore): () => void {
 	void core.recheck('all');
 	const timer = setInterval(() => void core.recheck('all'), SWEEP_INTERVAL);
 	let last = core.statuses();
-	const unsubscribe = core.subscribe(() => {
-		const statuses = core.statuses();
-		if (statuses === last) return;
-		const stopped = settled(last, statuses);
-		last = statuses;
-		if (stopped.length > 0) void core.recheck(stopped);
-	});
+	const unwatch = core.watch(
+		() => [core.statuses()],
+		() => {
+			const stopped = settled(last, core.statuses());
+			last = core.statuses();
+			if (stopped.length > 0) void core.recheck(stopped);
+		},
+	);
 	return () => {
 		clearInterval(timer);
-		unsubscribe();
+		unwatch();
 	};
 }
 
@@ -166,7 +178,7 @@ export const prPollDue = (last: number | undefined, now: number, every: number) 
 const PR_POLL = 60_000;
 
 /** Keep open PRs' merge status current with `checkPr`, which also moves threads whose PR has merged to Done. */
-export function startPrPoll(core: BoardCore, checkPr: (thread: Thread) => Promise<void>): Stop {
+export function startPrPoll(core: BoardCore): () => void {
 	let polling = false;
 	// When each thread's PR was last checked, for hosts that are checked less often than the poll runs.
 	const lastPolled = new Map<string, number>();
@@ -186,7 +198,7 @@ export function startPrPoll(core: BoardCore, checkPr: (thread: Thread) => Promis
 				const host = await prHost(project.path);
 				if (!prPollDue(lastPolled.get(thread.id), Date.now(), host.pollEvery)) continue;
 				lastPolled.set(thread.id, Date.now());
-				await checkPr(thread);
+				await checkPr(core.board, thread);
 			}
 		} finally {
 			polling = false;

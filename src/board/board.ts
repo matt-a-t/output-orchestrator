@@ -27,26 +27,27 @@ export type BoardUi = {
 };
 
 /** What the board's actions need from the core (see BoardCore, which documents each). */
-export type BoardData = Pick<
-	BoardCore,
-	| 'store'
-	| 'state'
-	| 'setState'
-	| 'updateThread'
-	| 'setColumn'
-	| 'project'
-	| 'statuses'
-	| 'statusSince'
-	| 'liveWindows'
-	| 'sessionStarts'
-	| 'refreshWindows'
-	| 'runs'
-	| 'recheckUnreviewed'
-	| 'setMerge'
-	| 'pendingLocal'
-	| 'jobs'
-	| 'startJob'
->;
+const BOARD_DATA = [
+	'store',
+	'state',
+	'setState',
+	'updateThread',
+	'setColumn',
+	'project',
+	'statuses',
+	'statusSince',
+	'liveWindows',
+	'sessionStarts',
+	'refreshWindows',
+	'runs',
+	'recheckUnreviewed',
+	'setMerge',
+	'pendingLocal',
+	'jobs',
+	'startJob',
+] as const satisfies readonly (keyof BoardCore)[];
+
+export type BoardData = Pick<BoardCore, (typeof BOARD_DATA)[number]>;
 
 /**
  * What the board's actions (the other files here) need: the core, and the UI of whichever client runs them.
@@ -61,23 +62,7 @@ export type Board = BoardData &
 /** The board the actions see: `core`'s data, with `ui` for what they show. */
 export function boardOn(core: BoardData, ui: BoardUi): Board {
 	return {
-		store: core.store,
-		state: core.state,
-		setState: core.setState,
-		updateThread: core.updateThread,
-		setColumn: core.setColumn,
-		project: core.project,
-		statuses: core.statuses,
-		statusSince: core.statusSince,
-		liveWindows: core.liveWindows,
-		sessionStarts: core.sessionStarts,
-		refreshWindows: core.refreshWindows,
-		runs: core.runs,
-		recheckUnreviewed: core.recheckUnreviewed,
-		setMerge: core.setMerge,
-		pendingLocal: core.pendingLocal,
-		jobs: core.jobs,
-		startJob: core.startJob,
+		...(Object.fromEntries(BOARD_DATA.map(key => [key, core[key]])) as BoardData),
 		...ui,
 		run: async (fn, label = 'waiting for popup') => {
 			ui.setBusy(label);

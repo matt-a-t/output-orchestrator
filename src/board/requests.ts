@@ -68,7 +68,8 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 }
 
 /** Apply `oo thread …` requests (see requests.ts), one at a time, until the returned function is called. */
-export function startRequests(core: BoardCore, board: Board): () => void {
+export function startRequests(core: BoardCore): () => void {
+	const { board } = core;
 	const reader = new RequestReader(core.dir);
 	let queue = Promise.resolve();
 	const poll = () => {

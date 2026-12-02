@@ -45,10 +45,11 @@ export async function wakeToHear(board: Board, thread: Thread, { fresh = false }
  * Messages are pasted in once the claude's turn ends: not while it's waiting on a question, where the paste
  * would land as the answer, nor as it starts, when the SessionStart briefing has them.
  */
-export function startMessageDelivery(core: BoardCore, board: Board): () => void {
+export function startMessageDelivery(core: BoardCore): () => void {
+	const { board } = core;
 	// Threads whose messages are being pasted in right now, so they're only pasted once.
 	const delivering = new Set<string>();
-	return core.watch(() => [core.state(), core.statuses()], () => {
+	return core.watch(() => [core.state(), core.statuses(), core.liveWindows()], () => {
 		const statuses = core.statuses();
 		for (const thread of core.state().threads) {
 			const messages = undelivered(thread.inbox);
