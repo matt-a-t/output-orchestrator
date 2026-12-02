@@ -5,44 +5,35 @@ import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetSta
 import { tmuxSnapshot, type RunStatus } from '../commands.js';
 import { isDirty, restoreChanges } from '../git.js';
 import { prHost, type PrStatus } from '../prHost.js';
-import { STATE_FILE, loadState, saveState, stillSaved, type Saved, type State, type Thread } from '../state.js';
+import { loadState, stillSaved, type Thread } from '../state.js';
 import { EVENTS_FILE, EventReader, fromThreadDir, nextStatus, type Status } from '../status.js';
 import { threadDir } from '../threads.js';
+import type { BoardCore } from '../core/core.js';
 import { CHECK_CONCURRENCY, SWEEP_INTERVAL, eachLimited, settled, threadsToCheck } from './unreviewed.js';
 
-type SetState = Dispatch<SetStateAction<State>>;
-
 /**
- * The board's state, saved whenever it changes and reloaded when something else writes it, e.g.
- * `oo project add` from another shell. The ref is for callbacks that outlive a render (the polls).
+ * Reload the core's state when something else writes the state file, e.g. `oo project add` from another shell.
+ * (The core saves it whenever it changes.)
  */
-export function useStateFile() {
-	const [state, setState] = useState<State>(loadState);
-	const stateRef = useRef(state);
-	stateRef.current = state;
-	const saved = useRef<Saved | null>(null);
-	useEffect(() => {
-		saved.current = saveState(state);
-	}, [state]);
+export function useStateFile(core: BoardCore) {
 	useEffect(() => {
 		// watchFile stats the file; only a write by something else is worth reading the whole file for.
-		watchFile(STATE_FILE, { interval: 1000 }, curr => {
+		watchFile(core.file, { interval: 1000 }, curr => {
 			// A zeroed stat: the file's gone (mid-rename, or deleted), so there's nothing to load.
-			if (curr.mtimeMs === 0 || stillSaved(saved.current, curr)) return;
+			if (curr.mtimeMs === 0 || stillSaved(core.saved, curr)) return;
 			try {
-				setState(loadState());
+				core.setState(loadState(core.file));
 			} catch {}
 		});
-		return () => unwatchFile(STATE_FILE);
+		return () => unwatchFile(core.file);
 	}, []);
-	return { state, setState, stateRef };
 }
 
 /** Undo the commit carrying a thread's uncommitted changes, if a move into or out of Local died before it could. */
-export function useRestoreCarried(stateRef: RefObject<State>) {
+export function useRestoreCarried(core: BoardCore) {
 	useEffect(() => {
-		const { threads, projects } = stateRef.current;
-		const dirs = new Set([...threads.filter(t => !t.cwd).map(t => threadDir(stateRef.current, t)), ...projects.map(p => p.path)]);
+		const state = core.state();
+		const dirs = new Set([...state.threads.filter(t => !t.cwd).map(t => threadDir(state, t)), ...state.projects.map(p => p.path)]);
 		for (const dir of dirs) if (dir) void restoreChanges(dir).catch(() => {});
 	}, []);
 }
@@ -52,7 +43,7 @@ export function useRestoreCarried(stateRef: RefObject<State>) {
  * `sessionStarts` counts how many times each thread's claude has started this run, so waking can wait for the one it starts.
  * `statusSince` is when each thread's status last changed (ms), from the events' own times, so it holds across a board restart.
  */
-export function useStatuses(stateRef: RefObject<State>, setState: SetState) {
+export function useStatuses(core: BoardCore) {
 	const [statuses, setStatuses] = useState<Record<string, Status>>({});
 	const statusesRef = useRef(statuses);
 	statusesRef.current = statuses;
@@ -63,7 +54,8 @@ export function useStatuses(stateRef: RefObject<State>, setState: SetState) {
 		// Folded into here as they're read, rather than in a state update, so statusSince sees each change.
 		const latest: Record<string, Status> = {};
 		const poll = () => {
-			const dirs = new Map(stateRef.current.threads.map(t => [t.id, threadDir(stateRef.current, t)]));
+			const state = core.state();
+			const dirs = new Map(state.threads.map(t => [t.id, threadDir(state, t)]));
 			const events = reader.read().filter(e => fromThreadDir(e, dirs.get(e.thread)));
 			if (events.length === 0) return;
 			let changed = false;
@@ -84,7 +76,7 @@ export function useStatuses(stateRef: RefObject<State>, setState: SetState) {
 				}
 			}
 			if (started.size === 0) return;
-			setState(s => {
+			core.setState(s => {
 				const changed = s.threads.some(t => {
 					const latest = started.get(t.id);
 					return latest && (latest.sessionId !== t.sessionId || latest.transcriptPath !== t.transcriptPath);
@@ -133,7 +125,7 @@ export function useTmux() {
  * when its claude stops working and after the board's own git actions on it (`recheck`). Every thread
  * whose files can change is also swept every SWEEP_INTERVAL, for edits made outside claude.
  */
-export function useUnreviewed(stateRef: RefObject<State>, statuses: Record<string, Status>, liveWindowsRef: RefObject<Set<string>>) {
+export function useUnreviewed(core: BoardCore, statuses: Record<string, Status>, liveWindowsRef: RefObject<Set<string>>) {
 	const [unreviewed, setUnreviewed] = useState<Set<string>>(new Set());
 	// What's waiting to be checked: some threads, or 'all' for a sweep. One check runs at a time.
 	const pending = useRef<Set<string> | 'all'>(new Set());
@@ -147,7 +139,7 @@ export function useUnreviewed(stateRef: RefObject<State>, statuses: Record<strin
 			while (pending.current === 'all' || pending.current.size > 0) {
 				const want = pending.current;
 				pending.current = new Set();
-				const candidates = threadsToCheck(stateRef.current, liveWindowsRef.current);
+				const candidates = threadsToCheck(core.state(), liveWindowsRef.current);
 				const ids = want === 'all' ? [...candidates.keys()] : [...want].filter(id => candidates.has(id));
 				const dirty = new Map<string, boolean>();
 				await eachLimited(ids, CHECK_CONCURRENCY, async id => void dirty.set(id, await isDirty(candidates.get(id)!).catch(() => false)));
@@ -183,7 +175,7 @@ export const prPollDue = (last: number | undefined, now: number, every: number) 
 const PR_POLL = 60_000;
 
 /** Keep open PRs' merge status current with `checkPr` (the latest render's), which also moves threads whose PR has merged to Done. */
-export function usePrPoll(stateRef: RefObject<State>, setMerge: Dispatch<SetStateAction<Record<string, PrStatus>>>, checkPr: (thread: Thread) => Promise<void>) {
+export function usePrPoll(core: BoardCore, setMerge: Dispatch<SetStateAction<Record<string, PrStatus>>>, checkPr: (thread: Thread) => Promise<void>) {
 	const checkPrRef = useRef(checkPr);
 	checkPrRef.current = checkPr;
 	useEffect(() => {
@@ -194,7 +186,7 @@ export function usePrPoll(stateRef: RefObject<State>, setMerge: Dispatch<SetStat
 			if (polling) return;
 			polling = true;
 			try {
-				const { threads, projects } = stateRef.current;
+				const { threads, projects } = core.state();
 				// Threads that left PR (by hand, or closed) no longer have a status worth showing.
 				setMerge(m => Object.fromEntries(Object.entries(m).filter(([id]) => threads.some(t => t.id === id && t.column === 'pr' && t.pr))));
 				for (const thread of threads) {

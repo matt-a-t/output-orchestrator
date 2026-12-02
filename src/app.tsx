@@ -6,6 +6,8 @@ import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
 import type { Board } from './board/board.js';
+import type { BoardCore } from './core/core.js';
+import { useCore } from './core/useCore.js';
 import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';
@@ -26,7 +28,7 @@ import { usePrPoll, useRestoreCarried, useStateFile, useStatuses, useTmux, useUn
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
-import { applyRequest, byPriority, matchesSearch, priorityOf, setColumn as moveTo, withPriority } from './threads.js';
+import { applyRequest, byPriority, matchesSearch, priorityOf, withPriority } from './threads.js';
 import { closeOoWindows, ooWindows, threadWindowName } from './tmux.js';
 
 /** What fills the space between the title and the footer: the columns, or a view in their place. */
@@ -43,10 +45,12 @@ type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: 
 
 const BOARD: Screen = { kind: 'board' };
 
-export function App() {
+export function App({ core }: { core: BoardCore }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state, setState, stateRef } = useStateFile();
+	const { state } = useCore(core);
+	const { setState } = core;
+	useStateFile(core);
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -72,10 +76,10 @@ export function App() {
 	// The new-thread form (n) or the project's commands to run (r).
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const closeOverlay = () => setOverlay(null);
-	const { statuses, statusesRef, sessionStarts, statusSince } = useStatuses(stateRef, setState);
+	const { statuses, statusesRef, sessionStarts, statusSince } = useStatuses(core);
 	const { liveWindowsRef, refreshWindows, runsRef, refreshRuns } = useTmux();
-	const { unreviewed, recheckUnreviewed } = useUnreviewed(stateRef, statuses, liveWindowsRef);
-	useRestoreCarried(stateRef);
+	const { unreviewed, recheckUnreviewed } = useUnreviewed(core, statuses, liveWindowsRef);
+	useRestoreCarried(core);
 	const pendingLocal = useRef(new Map<string, boolean>());
 	// The merge status of open PRs, from the PR poll; not saved, since the poll refills it on startup.
 	const [merge, setMerge] = useState<Record<string, PrStatus>>({});
@@ -98,7 +102,7 @@ export function App() {
 		setMessage(no ? question : `${question} y to confirm`);
 	};
 
-	const projectByName = (name: string) => stateRef.current.projects.find(p => p.name === name);
+	const projectByName = core.project;
 
 	const visible = (t: Thread, f = filter, q = search.query, columns = shownColumns) =>
 		columns.includes(t.column) && (!f || t.project === f) && matchesSearch(t, q);
@@ -107,15 +111,6 @@ export function App() {
 	const colThreads = columnThreads(shownColumns[cursor.col]!);
 	const row = Math.min(cursor.row, Math.max(0, colThreads.length - 1));
 	const selected: Thread | undefined = colThreads[row];
-
-	const updateThread = (id: string, patch: Partial<Thread>) =>
-		setState(s => ({
-			...s,
-			threads: s.threads.map(t => (t.id === id ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t)),
-		}));
-
-	/** Move the thread to the bottom of the column. */
-	const setColumn = (id: string, column: Column, patch: Partial<Thread> = {}) => setState(s => moveTo(s, id, column, patch));
 
 	const reorder = (thread: Thread, delta: number) => {
 		const neighbour = colThreads[row + delta];
@@ -137,7 +132,7 @@ export function App() {
 	/** !: the next priority (normal, high, low), keeping the cursor on the thread as it moves up or down the column. */
 	const cyclePriority = (thread: Thread) => {
 		const priority = PRIORITIES[(PRIORITIES.indexOf(priorityOf(thread)) + 2) % PRIORITIES.length]!;
-		updateThread(thread.id, withPriority(priority));
+		core.updateThread(thread.id, withPriority(priority));
 		const column = byPriority(colThreads.map(t => (t.id === thread.id ? { ...t, ...withPriority(priority) } : t)));
 		setCursor({ col: cursor.col, row: column.findIndex(t => t.id === thread.id) });
 		setMessage(`#${thread.id} is ${priority} priority`);
@@ -159,7 +154,7 @@ export function App() {
 		const windows = await ooWindows();
 		const runs = runsRef.current.size;
 		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
-		const working = stateRef.current.threads
+		const working = core.state().threads
 			.filter(t => statusesRef.current[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
 		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(jobs.jobs());
@@ -179,17 +174,11 @@ export function App() {
 	};
 
 	const board: Board = {
-		store: {
-			get: () => stateRef.current,
-			update: fn => {
-				stateRef.current = fn(stateRef.current);
-				setState(fn);
-			},
-		},
-		state: () => stateRef.current,
+		store: core.store,
+		state: core.state,
 		setState,
-		updateThread,
-		setColumn,
+		updateThread: core.updateThread,
+		setColumn: core.setColumn,
 		project: projectByName,
 		statuses: () => statusesRef.current,
 		statusSince,
@@ -207,13 +196,13 @@ export function App() {
 		jobs: jobs.jobs,
 		startJob: jobs.startJob,
 		ask,
-		shown: () => stateRef.current.threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
+		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
 		openDetails: (thread, tab) => setScreen({ kind: 'details', threadId: thread.id, tab }),
 		showAtEnd: column =>
 			setCursor({
 				col: shownColumnsRef.current.indexOf(column),
-				row: stateRef.current.threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
+				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
 	useRequests(board);
@@ -222,7 +211,7 @@ export function App() {
 	useIdleClose(board);
 	useContainerSweep(board);
 	useFreshStarts(board, state, statuses);
-	usePrPoll(stateRef, setMerge, thread => checkPr(board, thread));
+	usePrPoll(core, setMerge, thread => checkPr(board, thread));
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
