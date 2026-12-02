@@ -1,41 +1,40 @@
-// The board's background polls: each keeps a bit of what's shown in step with the world outside.
+// The board's background polls: each keeps a bit of the core in step with the world outside.
+// Each `start*` starts its poll and returns the function that stops it.
 
 import { unwatchFile, watchFile } from 'node:fs';
-import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { tmuxSnapshot, type RunStatus } from '../commands.js';
+import { tmuxSnapshot } from '../commands.js';
 import { isDirty, restoreChanges } from '../git.js';
-import { prHost, type PrStatus } from '../prHost.js';
+import { prHost } from '../prHost.js';
 import { loadState, stillSaved, type Thread } from '../state.js';
-import { EVENTS_FILE, EventReader, fromThreadDir, nextStatus, type Status } from '../status.js';
+import { EventReader, fromThreadDir, nextStatus, type Status } from '../status.js';
 import { threadDir } from '../threads.js';
 import type { BoardCore } from '../core/core.js';
 import { CHECK_CONCURRENCY, SWEEP_INTERVAL, eachLimited, settled, threadsToCheck } from './unreviewed.js';
+
+export type Stop = () => void;
 
 /**
  * Reload the core's state when something else writes the state file, e.g. `oo project add` from another shell.
  * (The core saves it whenever it changes.)
  */
-export function useStateFile(core: BoardCore) {
-	useEffect(() => {
-		// watchFile stats the file; only a write by something else is worth reading the whole file for.
-		watchFile(core.file, { interval: 1000 }, curr => {
-			// A zeroed stat: the file's gone (mid-rename, or deleted), so there's nothing to load.
-			if (curr.mtimeMs === 0 || stillSaved(core.saved, curr)) return;
-			try {
-				core.setState(loadState(core.file));
-			} catch {}
-		});
-		return () => unwatchFile(core.file);
-	}, []);
+export function startStateFile(core: BoardCore): Stop {
+	// watchFile stats the file; only a write by something else is worth reading the whole file for.
+	const poll = (curr: { mtimeMs: number; size: number }) => {
+		// A zeroed stat: the file's gone (mid-rename, or deleted), so there's nothing to load.
+		if (curr.mtimeMs === 0 || stillSaved(core.saved, curr)) return;
+		try {
+			core.setState(loadState(core.file));
+		} catch {}
+	};
+	watchFile(core.file, { interval: 1000 }, poll);
+	return () => unwatchFile(core.file, poll);
 }
 
 /** Undo the commit carrying a thread's uncommitted changes, if a move into or out of Local died before it could. */
-export function useRestoreCarried(core: BoardCore) {
-	useEffect(() => {
-		const state = core.state();
-		const dirs = new Set([...state.threads.filter(t => !t.cwd).map(t => threadDir(state, t)), ...state.projects.map(p => p.path)]);
-		for (const dir of dirs) if (dir) void restoreChanges(dir).catch(() => {});
-	}, []);
+export function restoreCarried(core: BoardCore): void {
+	const state = core.state();
+	const dirs = new Set([...state.threads.filter(t => !t.cwd).map(t => threadDir(state, t)), ...state.projects.map(p => p.path)]);
+	for (const dir of dirs) if (dir) void restoreChanges(dir).catch(() => {});
 }
 
 /**
@@ -43,130 +42,122 @@ export function useRestoreCarried(core: BoardCore) {
  * `sessionStarts` counts how many times each thread's claude has started this run, so waking can wait for the one it starts.
  * `statusSince` is when each thread's status last changed (ms), from the events' own times, so it holds across a board restart.
  */
-export function useStatuses(core: BoardCore) {
-	const [statuses, setStatuses] = useState<Record<string, Status>>({});
-	const statusesRef = useRef(statuses);
-	statusesRef.current = statuses;
-	const sessionStarts = useRef(new Map<string, number>());
-	const statusSince = useRef(new Map<string, number>());
-	useEffect(() => {
-		const reader = new EventReader();
-		// Folded into here as they're read, rather than in a state update, so statusSince sees each change.
-		const latest: Record<string, Status> = {};
-		const poll = () => {
-			const state = core.state();
-			const dirs = new Map(state.threads.map(t => [t.id, threadDir(state, t)]));
-			const events = reader.read().filter(e => fromThreadDir(e, dirs.get(e.thread)));
-			if (events.length === 0) return;
-			let changed = false;
-			for (const e of events) {
-				const status = nextStatus(latest[e.thread], e);
-				if (!status || status === latest[e.thread]) continue;
-				latest[e.thread] = status;
-				statusSince.current.set(e.thread, Date.parse(e.ts) || Date.now());
-				changed = true;
+export function startStatuses(core: BoardCore): Stop {
+	const reader = new EventReader(core.eventsFile);
+	// Folded into here as they're read, rather than in one update, so statusSince sees each change.
+	const latest: Record<string, Status> = {};
+	const poll = () => {
+		const state = core.state();
+		const dirs = new Map(state.threads.map(t => [t.id, threadDir(state, t)]));
+		const events = reader.read().filter(e => fromThreadDir(e, dirs.get(e.thread)));
+		if (events.length === 0) return;
+		let changed = false;
+		for (const e of events) {
+			const status = nextStatus(latest[e.thread], e);
+			if (!status || status === latest[e.thread]) continue;
+			latest[e.thread] = status;
+			core.statusSince.set(e.thread, Date.parse(e.ts) || Date.now());
+			changed = true;
+		}
+		// Most events (each tool call while working) change nothing, and a new object would redraw the board.
+		if (changed) core.setLive({ statuses: { ...latest } });
+		const started = new Map<string, { sessionId: string; transcriptPath?: string }>();
+		for (const e of events) {
+			if (e.event === 'SessionStart') core.sessionStarts.set(e.thread, (core.sessionStarts.get(e.thread) ?? 0) + 1);
+			if (e.event === 'SessionStart' && e.session) {
+				started.set(e.thread, { sessionId: e.session, transcriptPath: e.transcript });
 			}
-			// Most events (each tool call while working) change nothing, and a new object would redraw the board.
-			if (changed) setStatuses({ ...latest });
-			const started = new Map<string, { sessionId: string; transcriptPath?: string }>();
-			for (const e of events) {
-				if (e.event === 'SessionStart') sessionStarts.current.set(e.thread, (sessionStarts.current.get(e.thread) ?? 0) + 1);
-				if (e.event === 'SessionStart' && e.session) {
-					started.set(e.thread, { sessionId: e.session, transcriptPath: e.transcript });
-				}
-			}
-			if (started.size === 0) return;
-			core.setState(s => {
-				const changed = s.threads.some(t => {
-					const latest = started.get(t.id);
-					return latest && (latest.sessionId !== t.sessionId || latest.transcriptPath !== t.transcriptPath);
-				});
-				if (!changed) return s;
-				return { ...s, threads: s.threads.map(t => ({ ...t, ...started.get(t.id) })) };
+		}
+		if (started.size === 0) return;
+		core.setState(s => {
+			const changed = s.threads.some(t => {
+				const latest = started.get(t.id);
+				return latest && (latest.sessionId !== t.sessionId || latest.transcriptPath !== t.transcriptPath);
 			});
-		};
-		poll();
-		watchFile(EVENTS_FILE, { interval: 500 }, poll);
-		return () => unwatchFile(EVENTS_FILE, poll);
-	}, []);
-	return { statuses, statusesRef, sessionStarts: sessionStarts.current, statusSince: statusSince.current };
+			if (!changed) return s;
+			return { ...s, threads: s.threads.map(t => ({ ...t, ...started.get(t.id) })) };
+		});
+	};
+	poll();
+	watchFile(core.eventsFile, { interval: 500 }, poll);
+	return () => unwatchFile(core.eventsFile, poll);
 }
 
 /**
- * What the board polls tmux for, in one call every 2s: the open windows (badges only mean something
- * while the thread's window is open) and the project commands' run sessions (r) and how each is going,
- * for the run picker and the ► on cards.
+ * What the board polls tmux for, in one call: the open windows (badges only mean something while the
+ * thread's window is open) and the project commands' run sessions (r) and how each is going, for the run
+ * picker and the ► on cards. Each only replaces what the core has when it changed, so nothing redraws for nothing.
  */
-export function useTmux() {
-	const [liveWindows, setLiveWindows] = useState<Set<string>>(new Set());
-	const liveWindowsRef = useRef(liveWindows);
-	liveWindowsRef.current = liveWindows;
-	const runsRef = useRef(new Map<string, RunStatus>());
-	// Cards read the runs from runsRef; this only redraws them when one of the runs changed.
-	const [, setRunsKey] = useState('');
-	const refresh = () =>
-		tmuxSnapshot()
-			.then(({ windows, runs }) => {
-				runsRef.current = runs;
-				setRunsKey(JSON.stringify([...runs]));
-				setLiveWindows(prev => (prev.size === windows.length && windows.every(w => prev.has(w)) ? prev : new Set(windows)));
-			})
-			.catch(() => {});
-	useEffect(() => {
-		refresh();
-		const timer = setInterval(refresh, 2000);
-		return () => clearInterval(timer);
-	}, []);
-	return { liveWindows, liveWindowsRef, refreshWindows: refresh, runsRef, refreshRuns: refresh };
+export const refreshTmux = (core: BoardCore): Promise<void> =>
+	tmuxSnapshot()
+		.then(({ windows, runs }) => {
+			const prev = core.liveWindows();
+			const sameWindows = prev.size === windows.length && windows.every(w => prev.has(w));
+			const sameRuns = JSON.stringify([...runs]) === JSON.stringify([...core.runs()]);
+			if (!sameWindows || !sameRuns) core.setLive({ ...(!sameWindows && { liveWindows: new Set(windows) }), ...(!sameRuns && { runs }) });
+		})
+		.catch(() => {});
+
+/** Poll tmux (refreshTmux) every 2s. */
+export function startTmux(core: BoardCore): Stop {
+	void refreshTmux(core);
+	const timer = setInterval(() => void refreshTmux(core), 2000);
+	return () => clearInterval(timer);
 }
 
 /**
- * Threads with uncommitted changes, i.e. a step waiting to be reviewed and approved. A thread is checked
- * when its claude stops working and after the board's own git actions on it (`recheck`). Every thread
- * whose files can change is also swept every SWEEP_INTERVAL, for edits made outside claude.
+ * Check threads for uncommitted changes, i.e. a step waiting to be reviewed and approved: some by id,
+ * or 'all' for a sweep. One check runs at a time; what's asked for meanwhile waits for the next.
  */
-export function useUnreviewed(core: BoardCore, statuses: Record<string, Status>, liveWindowsRef: RefObject<Set<string>>) {
-	const [unreviewed, setUnreviewed] = useState<Set<string>>(new Set());
-	// What's waiting to be checked: some threads, or 'all' for a sweep. One check runs at a time.
-	const pending = useRef<Set<string> | 'all'>(new Set());
-	const running = useRef(false);
-	const recheck = useRef(async (ids: string[] | 'all') => {
-		if (ids === 'all') pending.current = 'all';
-		else if (pending.current !== 'all') for (const id of ids) pending.current.add(id);
-		if (running.current) return;
-		running.current = true;
+export function unreviewedChecker(core: BoardCore): (ids: string[] | 'all') => Promise<void> {
+	let pending: Set<string> | 'all' = new Set();
+	let running = false;
+	return async ids => {
+		if (ids === 'all') pending = 'all';
+		else if (pending !== 'all') for (const id of ids) pending.add(id);
+		if (running) return;
+		running = true;
 		try {
-			while (pending.current === 'all' || pending.current.size > 0) {
-				const want = pending.current;
-				pending.current = new Set();
-				const candidates = threadsToCheck(core.state(), liveWindowsRef.current);
+			while (pending === 'all' || pending.size > 0) {
+				const want: Set<string> | 'all' = pending;
+				pending = new Set();
+				const candidates = threadsToCheck(core.state(), core.liveWindows());
 				const ids = want === 'all' ? [...candidates.keys()] : [...want].filter(id => candidates.has(id));
 				const dirty = new Map<string, boolean>();
 				await eachLimited(ids, CHECK_CONCURRENCY, async id => void dirty.set(id, await isDirty(candidates.get(id)!).catch(() => false)));
-				setUnreviewed(prev => {
-					const next = new Set(prev);
-					// Threads that can't change any more (Done, closed) drop their mark.
-					for (const id of prev) if (!candidates.has(id)) next.delete(id);
-					for (const [id, d] of dirty) d ? next.add(id) : next.delete(id);
-					return next.size === prev.size && [...next].every(id => prev.has(id)) ? prev : next;
-				});
+				const prev = core.unreviewed();
+				const next = new Set(prev);
+				// Threads that can't change any more (Done, closed) drop their mark.
+				for (const id of prev) if (!candidates.has(id)) next.delete(id);
+				for (const [id, d] of dirty) d ? next.add(id) : next.delete(id);
+				if (next.size !== prev.size || [...next].some(id => !prev.has(id))) core.setLive({ unreviewed: next });
 			}
 		} finally {
-			running.current = false;
+			running = false;
 		}
-	}).current;
-	useEffect(() => {
-		void recheck('all');
-		const timer = setInterval(() => void recheck('all'), SWEEP_INTERVAL);
-		return () => clearInterval(timer);
-	}, []);
-	const lastStatuses = useRef(statuses);
-	useEffect(() => {
-		const stopped = settled(lastStatuses.current, statuses);
-		lastStatuses.current = statuses;
-		if (stopped.length > 0) void recheck(stopped);
-	}, [statuses]);
-	return { unreviewed, recheckUnreviewed: (id: string) => void recheck([id]) };
+	};
+}
+
+/**
+ * Keep the core's unreviewed threads current: a thread is checked when its claude stops working, and
+ * every thread whose files can change is swept every SWEEP_INTERVAL, for edits made outside claude.
+ * (The board's own git actions recheck a thread themselves, with `recheckUnreviewed`.)
+ */
+export function startUnreviewed(core: BoardCore): Stop {
+	void core.recheck('all');
+	const timer = setInterval(() => void core.recheck('all'), SWEEP_INTERVAL);
+	let last = core.statuses();
+	const unsubscribe = core.subscribe(() => {
+		const statuses = core.statuses();
+		if (statuses === last) return;
+		const stopped = settled(last, statuses);
+		last = statuses;
+		if (stopped.length > 0) void core.recheck(stopped);
+	});
+	return () => {
+		clearInterval(timer);
+		unsubscribe();
+	};
 }
 
 /** Whether a PR last checked at `last` (ms, never if undefined) is due another check, allowing for the poll's own jitter. */
@@ -174,35 +165,34 @@ export const prPollDue = (last: number | undefined, now: number, every: number) 
 
 const PR_POLL = 60_000;
 
-/** Keep open PRs' merge status current with `checkPr` (the latest render's), which also moves threads whose PR has merged to Done. */
-export function usePrPoll(core: BoardCore, setMerge: Dispatch<SetStateAction<Record<string, PrStatus>>>, checkPr: (thread: Thread) => Promise<void>) {
-	const checkPrRef = useRef(checkPr);
-	checkPrRef.current = checkPr;
-	useEffect(() => {
-		let polling = false;
-		// When each thread's PR was last checked, for hosts that are checked less often than the poll runs.
-		const lastPolled = new Map<string, number>();
-		const poll = async () => {
-			if (polling) return;
-			polling = true;
-			try {
-				const { threads, projects } = core.state();
-				// Threads that left PR (by hand, or closed) no longer have a status worth showing.
-				setMerge(m => Object.fromEntries(Object.entries(m).filter(([id]) => threads.some(t => t.id === id && t.column === 'pr' && t.pr))));
-				for (const thread of threads) {
-					const project = projects.find(p => p.name === thread.project);
-					if (thread.column !== 'pr' || !thread.pr || !project) continue;
-					const host = await prHost(project.path);
-					if (!prPollDue(lastPolled.get(thread.id), Date.now(), host.pollEvery)) continue;
-					lastPolled.set(thread.id, Date.now());
-					await checkPrRef.current(thread);
-				}
-			} finally {
-				polling = false;
+/** Keep open PRs' merge status current with `checkPr`, which also moves threads whose PR has merged to Done. */
+export function startPrPoll(core: BoardCore, checkPr: (thread: Thread) => Promise<void>): Stop {
+	let polling = false;
+	// When each thread's PR was last checked, for hosts that are checked less often than the poll runs.
+	const lastPolled = new Map<string, number>();
+	const poll = async () => {
+		if (polling) return;
+		polling = true;
+		try {
+			const { threads, projects } = core.state();
+			// Threads that left PR (by hand, or closed) no longer have a status worth showing.
+			core.setMerge(m => {
+				const kept = Object.entries(m).filter(([id]) => threads.some(t => t.id === id && t.column === 'pr' && t.pr));
+				return kept.length === Object.keys(m).length ? m : Object.fromEntries(kept);
+			});
+			for (const thread of threads) {
+				const project = projects.find(p => p.name === thread.project);
+				if (thread.column !== 'pr' || !thread.pr || !project) continue;
+				const host = await prHost(project.path);
+				if (!prPollDue(lastPolled.get(thread.id), Date.now(), host.pollEvery)) continue;
+				lastPolled.set(thread.id, Date.now());
+				await checkPr(thread);
 			}
-		};
-		poll();
-		const timer = setInterval(poll, PR_POLL);
-		return () => clearInterval(timer);
-	}, []);
+		} finally {
+			polling = false;
+		}
+	};
+	void poll();
+	const timer = setInterval(() => void poll(), PR_POLL);
+	return () => clearInterval(timer);
 }

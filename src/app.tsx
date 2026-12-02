@@ -1,7 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
 import { errorMessage, resultMessage } from './errors.js';
-import type { PrStatus } from './prHost.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
@@ -24,7 +23,6 @@ import { NewThread } from './board/newThread.js';
 import { checkPr } from './board/pr.js';
 import { useRequests } from './board/requests.js';
 import { RunPicker, runTarget, type RunTarget } from './board/runPicker.js';
-import { usePrPoll, useRestoreCarried, useStateFile, useStatuses, useTmux, useUnreviewed } from './board/watchers.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
@@ -48,9 +46,8 @@ const BOARD: Screen = { kind: 'board' };
 export function App({ core }: { core: BoardCore }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state } = useCore(core);
+	const { state, statuses, unreviewed, merge } = useCore(core);
 	const { setState } = core;
-	useStateFile(core);
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -76,13 +73,7 @@ export function App({ core }: { core: BoardCore }) {
 	// The new-thread form (n) or the project's commands to run (r).
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const closeOverlay = () => setOverlay(null);
-	const { statuses, statusesRef, sessionStarts, statusSince } = useStatuses(core);
-	const { liveWindowsRef, refreshWindows, runsRef, refreshRuns } = useTmux();
-	const { unreviewed, recheckUnreviewed } = useUnreviewed(core, statuses, liveWindowsRef);
-	useRestoreCarried(core);
 	const pendingLocal = useRef(new Map<string, boolean>());
-	// The merge status of open PRs, from the PR poll; not saved, since the poll refills it on startup.
-	const [merge, setMerge] = useState<Record<string, PrStatus>>({});
 	const detailsThread = screen.kind === 'details' ? state.threads.find(t => t.id === screen.threadId) : undefined;
 	// The screen as shown: the board again if the thread whose details were open has gone.
 	const shown: Screen = screen.kind === 'details' && !detailsThread ? BOARD : screen;
@@ -152,10 +143,10 @@ export function App({ core }: { core: BoardCore }) {
 	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
-		const runs = runsRef.current.size;
+		const runs = core.runs().size;
 		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
 		const working = core.state().threads
-			.filter(t => statusesRef.current[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
+			.filter(t => core.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
 		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(jobs.jobs());
 		const count = [
@@ -180,15 +171,15 @@ export function App({ core }: { core: BoardCore }) {
 		updateThread: core.updateThread,
 		setColumn: core.setColumn,
 		project: projectByName,
-		statuses: () => statusesRef.current,
-		statusSince,
-		liveWindows: () => liveWindowsRef.current,
-		sessionStarts,
-		refreshWindows,
-		runs: () => runsRef.current,
-		refreshRuns,
-		recheckUnreviewed,
-		setMerge,
+		statuses: core.statuses,
+		statusSince: core.statusSince,
+		liveWindows: core.liveWindows,
+		sessionStarts: core.sessionStarts,
+		refreshWindows: core.refreshWindows,
+		runs: core.runs,
+		refreshRuns: core.refreshWindows,
+		recheckUnreviewed: core.recheckUnreviewed,
+		setMerge: core.setMerge,
 		pendingLocal: pendingLocal.current,
 		setMessage,
 		setBusy,
@@ -211,7 +202,13 @@ export function App({ core }: { core: BoardCore }) {
 	useIdleClose(board);
 	useContainerSweep(board);
 	useFreshStarts(board, state, statuses);
-	usePrPoll(core, setMerge, thread => checkPr(board, thread));
+	// The PR poll checks PRs with the latest render's board.
+	const boardRef = useRef(board);
+	boardRef.current = board;
+	useEffect(() => {
+		core.start({ checkPr: thread => checkPr(boardRef.current, thread) });
+		return () => core.stop();
+	}, []);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
