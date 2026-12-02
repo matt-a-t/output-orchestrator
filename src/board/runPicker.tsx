@@ -61,7 +61,7 @@ async function runCommand(board: Board, target: RunTarget, cmd: ProjectCommand, 
 	}
 	const showing = status && status.attached > 0 && (restart || !status.running);
 	const opened = showing ? 'in its open window' : await openRun(session, title);
-	await board.refreshRuns();
+	await board.refreshWindows();
 	board.setMessage(opened.startsWith('✗') ? `${did}; ${opened}` : `${did} — ${opened}`);
 }
 
@@ -97,7 +97,7 @@ export function RunPicker({ board, target, active, onClose }: Props) {
 				if (!statusOf(cmd)) return board.setMessage(`${cmd.name} isn't running for ${where(target)}`);
 				return void board.run(async () => {
 					await stopCommand(runSessionName(project, thread, cmd));
-					await board.refreshRuns();
+					await board.refreshWindows();
 					board.setMessage(`Stopped ${cmd.name} for ${where(target)}`);
 				}, `stopping ${cmd.name}`);
 			}

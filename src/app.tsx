@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
-import { errorMessage, resultMessage } from './errors.js';
+import { resultMessage } from './errors.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
-import type { Board } from './board/board.js';
+import { boardOn, type BoardUi } from './board/board.js';
 import type { BoardCore } from './core/core.js';
 import { useCore } from './core/useCore.js';
 import { runBinding } from './board/bindings.js';
@@ -40,7 +40,6 @@ export function App({ core }: { core: BoardCore }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
 	const { state, unreviewed, merge, jobs } = useCore(core);
-	const { setState } = core;
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -83,8 +82,6 @@ export function App({ core }: { core: BoardCore }) {
 		setMessage(no ? question : `${question} y to confirm`);
 	};
 
-	const projectByName = core.project;
-
 	const visible = (t: Thread, f = filter, q = search.query, columns = shownColumns) =>
 		columns.includes(t.column) && (!f || t.project === f) && matchesSearch(t, q);
 	const columnThreads = (column: Column, f = filter, q = search.query) => byPriority(state.threads.filter(t => t.column === column && visible(t, f, q)));
@@ -100,7 +97,7 @@ export function App({ core }: { core: BoardCore }) {
 		if (priorityOf(neighbour) !== priorityOf(thread)) {
 			return setMessage(`⚠ #${thread.id} is at the ${delta < 0 ? 'top' : 'bottom'} of its ${priorityOf(thread)} priority threads — ! changes its priority`);
 		}
-		setState(s => {
+		core.setState(s => {
 			const threads = [...s.threads];
 			const a = threads.findIndex(t => t.id === thread.id);
 			const b = threads.findIndex(t => t.id === neighbour.id);
@@ -117,17 +114,6 @@ export function App({ core }: { core: BoardCore }) {
 		const column = byPriority(colThreads.map(t => (t.id === thread.id ? { ...t, ...withPriority(priority) } : t)));
 		setCursor({ col: cursor.col, row: column.findIndex(t => t.id === thread.id) });
 		setMessage(`#${thread.id} is ${priority} priority`);
-	};
-
-	const run = async (fn: () => Promise<void>, label = 'waiting for popup') => {
-		setBusy(label);
-		try {
-			await fn();
-		} catch (err) {
-			setMessage(`✗ ${errorMessage(err)}`);
-		} finally {
-			setBusy(null);
-		}
 	};
 
 	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
@@ -154,28 +140,10 @@ export function App({ core }: { core: BoardCore }) {
 		);
 	};
 
-	const board: Board = {
-		store: core.store,
-		state: core.state,
-		setState,
-		updateThread: core.updateThread,
-		setColumn: core.setColumn,
-		project: projectByName,
-		statuses: core.statuses,
-		statusSince: core.statusSince,
-		liveWindows: core.liveWindows,
-		sessionStarts: core.sessionStarts,
-		refreshWindows: core.refreshWindows,
-		runs: core.runs,
-		refreshRuns: core.refreshWindows,
-		recheckUnreviewed: core.recheckUnreviewed,
-		setMerge: core.setMerge,
-		pendingLocal: core.pendingLocal,
+	// What the board's actions show, here: built afresh each render, but reading the latest of everything through refs.
+	const ui: BoardUi = {
 		setMessage,
 		setBusy,
-		run,
-		jobs: core.jobs,
-		startJob: core.startJob,
 		ask,
 		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
@@ -186,28 +154,29 @@ export function App({ core }: { core: BoardCore }) {
 				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
-	// The core's loops act through the latest render's board, until the core holds the board itself.
-	const boardRef = useRef(board);
-	boardRef.current = board;
+	const board = boardOn(core, ui);
+	const { run } = board;
+	// The core's messages land on the message line, and its questions and busy line show here too.
+	const uiRef = useRef(ui);
+	uiRef.current = ui;
 	useEffect(() => {
-		const latest = new Proxy({} as Board, { get: (_, key) => boardRef.current[key as keyof Board] });
 		const unsay = core.onSay(setMessage);
-		core.start(latest);
+		const detach = core.attach(() => uiRef.current);
 		return () => {
-			core.stop();
+			detach();
 			unsay();
 		};
 	}, []);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
-		const project = projectByName(filter ?? selected?.project ?? '') ?? state.projects[0]!;
+		const project = core.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
 		setOverlay({ kind: 'newThread', project });
 	};
 
 	/** Import from the filtered project, asking which one when there's no filter (and more than one). */
 	const startImport = () => {
-		const filtered = filter ? projectByName(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
+		const filtered = filter ? core.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
 		if (filtered) return openPicker(filtered);
 		setScreen({ kind: 'importProject' });
 	};
@@ -312,7 +281,7 @@ export function App({ core }: { core: BoardCore }) {
 		}
 		if (input === 'N') return startImport();
 		if (input === 'r') {
-			const project = projectByName(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+			const project = core.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
 			if (!project) return setMessage('⚠ Run whose commands? Highlight a thread, or p to filter to a project');
 			return setOverlay({ kind: 'run', target: runTarget(board, project, selected) });
 		}
@@ -336,7 +305,7 @@ export function App({ core }: { core: BoardCore }) {
 	const renderScreen = () => {
 		switch (shown.kind) {
 			case 'projects':
-				return <ProjectsView state={state} setState={setState} onClose={toBoard} />;
+				return <ProjectsView state={state} setState={core.setState} onClose={toBoard} />;
 			case 'details':
 				return (
 					<Details

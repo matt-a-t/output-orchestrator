@@ -74,7 +74,6 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		sessionStarts: new Map(),
 		refreshWindows: async () => {},
 		runs: () => new Map(),
-		refreshRuns: async () => {},
 		recheckUnreviewed: () => {},
 		setMerge: next => void (merge = typeof next === 'function' ? next(merge) : next),
 		pendingLocal: new Map(),

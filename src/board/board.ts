@@ -1,51 +1,19 @@
-import type { Dispatch, SetStateAction } from 'react';
-import type { RunStatus } from '../commands.js';
-import type { PrStatus } from '../prHost.js';
-import type { Column, Project, State, Thread } from '../state.js';
+import type { BoardCore } from '../core/core.js';
+import { errorMessage } from '../errors.js';
+import type { Column, Thread } from '../state.js';
 import type { DetailTab } from './details.js';
-import type { Status } from '../status.js';
-import type { Store } from '../threads.js';
-import { jobProblem, type Job } from './jobs.js';
+import { jobProblem } from './jobs.js';
 
 /** How a move went, for the message line or an `oo thread` response. */
 export type Outcome = { ok: boolean; message: string };
 
 /**
- * What the board's actions (the other files here) need from the board. Built afresh each render, but
- * everything on it reads the latest values, so one held by a poll or an awaited action never goes stale.
+ * What a client showing the board gives the actions it runs: where its messages, busy line and questions go,
+ * and what it has on screen. The core has its own for its loops (see BoardCore's `ui`).
  */
-export type Board = {
-	// Writes go to the latest state straight away, so a request queued right behind one sees it.
-	store: Store;
-	state: () => State;
-	setState: Dispatch<SetStateAction<State>>;
-	updateThread: (id: string, patch: Partial<Thread>) => void;
-	/** Move the thread to the bottom of the column. */
-	setColumn: (id: string, column: Column, patch?: Partial<Thread>) => void;
-	project: (name: string) => Project | undefined;
-	statuses: () => Record<string, Status>;
-	// When each thread's status last changed (ms), so quiet claudes can be closed after a while.
-	statusSince: Map<string, number>;
-	liveWindows: () => Set<string>;
-	// How many times each thread's claude has started this run, so waking can wait for the one it starts.
-	sessionStarts: Map<string, number>;
-	refreshWindows: () => Promise<void>;
-	// The project commands' run sessions (r), by session name.
-	runs: () => Map<string, RunStatus>;
-	refreshRuns: () => Promise<void>;
-	/** Check the thread for uncommitted changes now, after a git action of the board's own on it. */
-	recheckUnreviewed: (id: string) => void;
-	setMerge: Dispatch<SetStateAction<Record<string, PrStatus>>>;
-	// `oo thread local` moves waiting for the thread's claude to finish its turn: thread id → entering.
-	pendingLocal: Map<string, boolean>;
+export type BoardUi = {
 	setMessage: (message: string) => void;
 	setBusy: (label: string | null) => void;
-	/** Run fn with `label` shown as busy, putting any error on the message line. */
-	run: (fn: () => Promise<void>, label?: string) => Promise<void>;
-	/** What each thread is doing in the background (see jobs.ts), by thread id. */
-	jobs: () => ReadonlyMap<string, Job>;
-	/** Run fn in the background as the thread's job, the board staying usable; refused while it has one. */
-	startJob: (thread: Thread, job: Job, fn: () => Promise<void>) => Promise<void>;
 	/** An action waiting on y, and with `no` another on n (any other key cancels); its question is shown as the message. */
 	ask: (question: string, action: () => void, no?: () => void) => void;
 	/** The threads on the board, with the filter applied. */
@@ -57,6 +25,72 @@ export type Board = {
 	/** Open the thread's details (e, t, z) on `tab`. */
 	openDetails: (thread: Thread, tab: DetailTab) => void;
 };
+
+/** What the board's actions need from the core (see BoardCore, which documents each). */
+export type BoardData = Pick<
+	BoardCore,
+	| 'store'
+	| 'state'
+	| 'setState'
+	| 'updateThread'
+	| 'setColumn'
+	| 'project'
+	| 'statuses'
+	| 'statusSince'
+	| 'liveWindows'
+	| 'sessionStarts'
+	| 'refreshWindows'
+	| 'runs'
+	| 'recheckUnreviewed'
+	| 'setMerge'
+	| 'pendingLocal'
+	| 'jobs'
+	| 'startJob'
+>;
+
+/**
+ * What the board's actions (the other files here) need: the core, and the UI of whichever client runs them.
+ * Everything on it reads the latest values, so one held by a poll or an awaited action never goes stale.
+ */
+export type Board = BoardData &
+	BoardUi & {
+		/** Run fn with `label` shown as busy, putting any error on the message line. */
+		run: (fn: () => Promise<void>, label?: string) => Promise<void>;
+	};
+
+/** The board the actions see: `core`'s data, with `ui` for what they show. */
+export function boardOn(core: BoardData, ui: BoardUi): Board {
+	return {
+		store: core.store,
+		state: core.state,
+		setState: core.setState,
+		updateThread: core.updateThread,
+		setColumn: core.setColumn,
+		project: core.project,
+		statuses: core.statuses,
+		statusSince: core.statusSince,
+		liveWindows: core.liveWindows,
+		sessionStarts: core.sessionStarts,
+		refreshWindows: core.refreshWindows,
+		runs: core.runs,
+		recheckUnreviewed: core.recheckUnreviewed,
+		setMerge: core.setMerge,
+		pendingLocal: core.pendingLocal,
+		jobs: core.jobs,
+		startJob: core.startJob,
+		...ui,
+		run: async (fn, label = 'waiting for popup') => {
+			ui.setBusy(label);
+			try {
+				await fn();
+			} catch (err) {
+				ui.setMessage(`✗ ${errorMessage(err)}`);
+			} finally {
+				ui.setBusy(null);
+			}
+		},
+	};
+}
 
 /**
  * For a key binding that acts on the highlighted thread, and does nothing when there isn't one.

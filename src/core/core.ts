@@ -2,7 +2,7 @@
 // live data the polls keep. Clients (the terminal board) read it through a snapshot and `subscribe`.
 
 import { join } from 'node:path';
-import type { Board } from '../board/board.js';
+import { boardOn, type Board, type BoardUi } from '../board/board.js';
 import { startContainerSweep } from '../board/containers.js';
 import { startFreshStarts } from '../board/claude.js';
 import { startIdleClose } from '../board/idle.js';
@@ -13,7 +13,7 @@ import { checkPr } from '../board/pr.js';
 import { startRequests } from '../board/requests.js';
 import type { RunStatus } from '../commands.js';
 import type { PrStatus } from '../prHost.js';
-import { DATA_DIR, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
+import { COLUMNS, DATA_DIR, hidden, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
 import { setColumn, type Store } from '../threads.js';
 import {
@@ -75,6 +75,26 @@ export class BoardCore {
 	// `oo thread local` moves waiting for the thread's claude to finish its turn: thread id → entering.
 	readonly pendingLocal = new Map<string, boolean>();
 	#jobs: Jobs;
+	#client: (() => BoardUi) | undefined;
+	/**
+	 * The UI the core's own loops act with. Their messages go to every client (`say`). Being busy, questions and
+	 * what's shown are the attached client's (`attach`); with none, nothing shows as busy and questions are declined.
+	 */
+	readonly ui: BoardUi = {
+		setMessage: message => this.say(message),
+		setBusy: label => this.#client?.().setBusy(label),
+		ask: (question, yes, no) => {
+			const client = this.#client?.();
+			if (client) return client.ask(question, yes, no);
+			this.say(`⚠ ${question} — no board open to answer, so not done`);
+		},
+		shown: () => this.#client?.().shown() ?? this.#state.threads.filter(t => !hidden(t.column)),
+		shownColumns: () => this.#client?.().shownColumns() ?? COLUMNS,
+		showAtEnd: column => this.#client?.().showAtEnd(column),
+		openDetails: (thread, tab) => this.#client?.().openDetails(thread, tab),
+	};
+	/** The board the core's loops act on. */
+	readonly board: Board;
 
 	/** The board kept in `dir` (DATA_DIR unless a test gives its own). */
 	constructor(dir = DATA_DIR) {
@@ -85,16 +105,15 @@ export class BoardCore {
 		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map() };
 		this.recheck = unreviewedChecker(this);
 		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
+		this.board = boardOn(this, this.ui);
 		// As loaded, with anything loading fills in (the home project), like every later change.
 		this.#scheduleSave();
 	}
 
-	/**
-	 * Start the polls and the loops that act on what they see, until `stop`. The loops act through `board`,
-	 * which the client holds until the core does: it has to read the latest of everything, like the core.
-	 */
-	start(board: Board): void {
+	/** Start the polls and the loops that act on what they see, until `stop`. */
+	start(): void {
 		if (this.#stops.length) return;
+		const board = this.board;
 		restoreCarried(this);
 		this.#stops = [
 			startStateFile(this),
@@ -135,6 +154,17 @@ export class BoardCore {
 	 * Key handlers `void` it; a request awaits it.
 	 */
 	startJob = (thread: Thread, job: Job, fn: () => Promise<void>): Promise<void> => this.#jobs.startJob(thread, job, fn);
+
+	/**
+	 * Show the core's questions, busy line and what's on screen through `ui` (the latest, each time), until the
+	 * returned function is called. One client at a time: the terminal board.
+	 */
+	attach = (ui: () => BoardUi): (() => void) => {
+		this.#client = ui;
+		return () => {
+			if (this.#client === ui) this.#client = undefined;
+		};
+	};
 
 	/** Tell the clients something, for their message line. */
 	say = (message: string): void => {

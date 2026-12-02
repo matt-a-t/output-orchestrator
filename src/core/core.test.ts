@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadState, saveState } from '../state.js';
-import { fakeBoard, fixture } from '../testHelpers.js';
+import { fixture } from '../testHelpers.js';
 import { BoardCore } from './core.js';
 
 const core = (threads = [{ id: '1', column: 'active' as const }]) => {
@@ -64,33 +64,11 @@ async function until(ready: () => boolean) {
 	}
 }
 
-/** A board acting on the core, as the client gives one to `start`. */
-const boardOn = (c: BoardCore) =>
-	fakeBoard(c.state(), {
-		store: c.store,
-		state: c.state,
-		setState: c.setState,
-		updateThread: c.updateThread,
-		setColumn: c.setColumn,
-		project: c.project,
-		statuses: c.statuses,
-		statusSince: c.statusSince,
-		liveWindows: c.liveWindows,
-		sessionStarts: c.sessionStarts,
-		refreshWindows: c.refreshWindows,
-		runs: c.runs,
-		recheckUnreviewed: c.recheckUnreviewed,
-		setMerge: c.setMerge,
-		pendingLocal: c.pendingLocal,
-		jobs: c.jobs,
-		startJob: c.startJob,
-	});
-
 const event = (file: string, e: Record<string, string>) => appendFileSync(file, `${JSON.stringify({ thread: '1', ts: new Date().toISOString(), ...e })}\n`);
 
 test('the started core folds claude hook events into statuses and session IDs, until it stops', async () => {
 	const c = core();
-	c.start(boardOn(c));
+	c.start();
 	event(c.eventsFile, { event: 'SessionStart', session: 's1' });
 	await until(() => c.statuses()['1'] === 'idle');
 	assert.equal(c.sessionStarts.get('1'), 1);
@@ -106,7 +84,7 @@ test('the started core folds claude hook events into statuses and session IDs, u
 
 test('the started core reloads the state when something else writes it', async () => {
 	const c = core();
-	c.start(boardOn(c));
+	c.start();
 	await Promise.resolve();
 	const other = loadState(c.file);
 	saveState({ ...other, threads: other.threads.map(t => ({ ...t, title: 'from oo project add' })) }, c.file);
@@ -129,8 +107,7 @@ test('setMerge with nothing changed tells no one', () => {
 
 test('the started core applies a request appended to requests.jsonl and answers it', async () => {
 	const c = core();
-	const board = boardOn(c);
-	c.start(board);
+	c.start();
 	try {
 		const request = { id: 'r1', op: 'priority', thread: '1', priority: 'high' };
 		appendFileSync(join(c.dir, 'requests.jsonl'), `${JSON.stringify(request)}\n`);
@@ -187,4 +164,23 @@ test("the core's jobs are in its snapshot, and what goes wrong in one is said to
 		throw new Error('boom');
 	});
 	assert.equal(said.at(-1), '✗ #1: boom');
+});
+
+test("the core's loops ask the attached board, and with none decline, saying so", () => {
+	const c = core();
+	const said: string[] = [];
+	c.onSay(message => said.push(message));
+	let done = false;
+	c.board.ask('Do it?', () => (done = true));
+	assert.equal(done, false);
+	assert.match(said.at(-1)!, /Do it\? — no board open/);
+	const asked: string[] = [];
+	const detach = c.attach(() => ({ ...c.ui, ask: (question, yes) => (asked.push(question), yes()) }));
+	c.board.ask('Do it?', () => (done = true));
+	assert.deepEqual(asked, ['Do it?']);
+	assert.equal(done, true);
+	detach();
+	// Messages go to every client, attached or not.
+	c.board.setMessage('hello');
+	assert.equal(said.at(-1), 'hello');
 });
