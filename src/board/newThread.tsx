@@ -5,7 +5,7 @@ import { Box, Text, useInput } from 'ink';
 import { errorMessage } from '../errors.js';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from '../fieldText.js';
 import { runNewThreadHook } from '../hooks.js';
-import { NEW_THREAD_LABELS, newThreadFields, newThreadForm, newThreadKey, type NewThreadField, type NewThreadSubmit } from '../newThreadForm.js';
+import { NEW_THREAD_LABELS, newThreadFields, newThreadForm, newThreadKey, type NewThreadField, type NewThreadForm, type NewThreadSubmit } from '../newThreadForm.js';
 import { PRIORITY_COLORS, type Project, type Thread } from '../state.js';
 import { addThread, createWorktree, withPriority } from '../threads.js';
 import { fetchTicket, ticketUrl } from '../tickets.js';
@@ -21,11 +21,13 @@ type Props = {
 	// Whether it takes keys (not while the board is busy).
 	active: boolean;
 	onClose: () => void;
+	// What it starts filled in with (tests); empty on the opening project by default.
+	initial?: NewThreadForm;
 };
 
 /** The `n` form: a field per line. */
-export function NewThread({ board, project: opening, active, onClose }: Props) {
-	const [form, setForm] = useState(() => newThreadForm(opening.name));
+export function NewThread({ board, project: opening, active, onClose, initial }: Props) {
+	const [form, setForm] = useState(() => initial ?? newThreadForm(opening.name));
 
 	useInput(
 		(input, key) => {
@@ -66,12 +68,13 @@ export function NewThread({ board, project: opening, active, onClose }: Props) {
 			? EDITING_HELP
 			: `${form.field === 'project' || form.field === 'priority' ? 'h/l change' : FIELD_HELP}  ${formHelp('create')}`;
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={project?.color} paddingX={1}>
+		// Never shrunk, nor its rows: the board above takes the squeeze, or a wrapped prompt's second line is drawn over.
+		<Box flexDirection="column" flexShrink={0} borderStyle="round" borderColor={project?.color} paddingX={1}>
 			<Text bold>New thread</Text>
 			{newThreadFields(project).map(field => {
 				const active = field === form.field;
 				return (
-					<Box key={field} flexDirection="column">
+					<Box key={field} flexDirection="column" flexShrink={0}>
 						<Text wrap="wrap">
 							<Text dimColor={!active}>
 								{active ? '› ' : '  '}

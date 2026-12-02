@@ -106,7 +106,7 @@ export function RunPicker({ board, target, active, onClose }: Props) {
 	);
 	if (commands.length === 0) {
 		return (
-			<Box flexDirection="column">
+			<Box flexDirection="column" flexShrink={0}>
 				<Text bold>
 					Run — {project.name} has no commands <Text dimColor>(add some in P; esc closes)</Text>
 				</Text>
@@ -115,7 +115,7 @@ export function RunPicker({ board, target, active, onClose }: Props) {
 	}
 	const nameWidth = Math.max(...commands.map(c => c.name.length)) + 2;
 	return (
-		<Box flexDirection="column">
+		<Box flexDirection="column" flexShrink={0}>
 			<Text bold>
 				Run for {where(target)} <Text dimColor>(j/k move  ⏎/1-9 run or open its window  R restart  X stop  esc close)</Text>
 			</Text>
