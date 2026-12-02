@@ -583,6 +583,10 @@ types. After changing code, `rm -rf dist && npm run build` and restart the board
 the running board keeps the code it started with, while claude hooks pick up the new build
 straight away. [PLAN.md](PLAN.md) has the design and milestones.
 
+The board's runtime (the state, the polls and the loops that act on them) is `BoardCore` in `src/core/`,
+with no React or Ink in it. The terminal board in `src/app.tsx` is one client of it, reading its snapshot
+and running actions with its own UI, so a different client could show the same board.
+
 To release: `npm version patch` (or `minor`), then `git push --follow-tags`. Pushing the tag runs
 the [publish workflow](.github/workflows/publish.yml), which tests the build and publishes it to npm
 with provenance through trusted publishing, so nothing is published from your machine.

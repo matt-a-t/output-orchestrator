@@ -2,12 +2,11 @@
 // with containers, Local forwards the project's ports to the thread's container instead (see forward.ts), and runs
 // its compose stack, if it has one, from the thread's worktree (see stack.ts).
 
-import { useEffect } from 'react';
+import type { BoardCore } from '../core/core.js';
 import { errorMessage, resultMessage, stillWorking, unknownProject } from '../errors.js';
 import { carryChanges, checkout, defaultBranch, hasWorktree, isDirty, pullBranch, removeWorktree, restoreChanges, worktreePath } from '../git.js';
 import { tryHook, type HookOptions } from '../hooks.js';
 import type { Project, ProjectHook, Thread } from '../state.js';
-import type { Status } from '../status.js';
 import { forwardsPorts, noRepo } from '../threads.js';
 import { copyTranscript } from '../transcripts.js';
 import type { Binding } from './bindings.js';
@@ -261,17 +260,20 @@ export function toggleLocal(board: Board, thread: Thread) {
 
 /**
  * Moves asked for while the thread's claude was working run once its turn ends (a permission prompt is still mid-turn),
- * and once any job the thread has running ends. `jobs` is the board's shown copy, so one ending runs this again.
+ * and once any job the thread has running ends.
  */
-export function usePendingLocal(board: Board, statuses: Record<string, Status>, jobs: ReadonlyMap<string, Job>) {
-	useEffect(() => {
+export function startPendingLocal(core: BoardCore): () => void {
+	const { board } = core;
+	return core.watch(() => [core.statuses(), core.jobs()], () => {
+		const statuses = core.statuses();
+		const jobs = core.jobs();
 		for (const [id, entering] of board.pendingLocal) {
 			if (statuses[id] === 'working' || statuses[id] === 'waiting' || jobs.has(id)) continue;
 			board.pendingLocal.delete(id);
 			const thread = board.state().threads.find(t => t.id === id);
 			if (thread && entering !== !!thread.local) void moveLocal(board, thread, entering);
 		}
-	}, [statuses, jobs]);
+	});
 }
 
 export const localKeys: Binding[] = [{ key: 'o', run: onThread(toggleLocal), help: { section: 'Board', what: 'into / out of Local' } }];

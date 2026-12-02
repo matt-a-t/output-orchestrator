@@ -1,10 +1,9 @@
 // Messages from one thread's claude to another's (`oo thread send`), put to the receiving claude by the board.
 
-import { useEffect, useRef } from 'react';
 import { errorMessage } from '../errors.js';
 import type { Request, Response } from '../requests.js';
-import { USER_SENDER, type Message, type State, type Thread } from '../state.js';
-import type { Status } from '../status.js';
+import { USER_SENDER, type Message, type Thread } from '../state.js';
+import type { BoardCore } from '../core/core.js';
 import { applyRequest, markDelivered, messagesPrompt, senderLabel, undelivered } from '../threads.js';
 import { pasteInto, threadWindowName, windowNames } from '../tmux.js';
 import type { Board } from './board.js';
@@ -25,7 +24,7 @@ export async function messageRequest(board: Board, request: Extract<Request, { o
 
 /**
  * Resume the thread's claude if it's closed, to hear its waiting messages now; returns whether it's waking.
- * An open one hears them once its turn ends (see useMessageDelivery). `fresh` starts a new claude to hear them instead.
+ * An open one hears them once its turn ends (see startMessageDelivery). `fresh` starts a new claude to hear them instead.
  */
 export async function wakeToHear(board: Board, thread: Thread, { fresh = false } = {}): Promise<boolean> {
 	if ((await windowNames()).includes(threadWindowName(thread.id))) return false;
@@ -46,15 +45,17 @@ export async function wakeToHear(board: Board, thread: Thread, { fresh = false }
  * Messages are pasted in once the claude's turn ends: not while it's waiting on a question, where the paste
  * would land as the answer, nor as it starts, when the SessionStart briefing has them.
  */
-export function useMessageDelivery(board: Board, state: State, statuses: Record<string, Status>) {
+export function startMessageDelivery(core: BoardCore): () => void {
+	const { board } = core;
 	// Threads whose messages are being pasted in right now, so they're only pasted once.
-	const delivering = useRef(new Set<string>());
-	useEffect(() => {
-		for (const thread of state.threads) {
+	const delivering = new Set<string>();
+	return core.watch(() => [core.state(), core.statuses(), core.liveWindows()], () => {
+		const statuses = core.statuses();
+		for (const thread of core.state().threads) {
 			const messages = undelivered(thread.inbox);
 			const window = threadWindowName(thread.id);
-			if (!messages.length || statuses[thread.id] !== 'stopped' || !board.liveWindows().has(window) || delivering.current.has(thread.id)) continue;
-			delivering.current.add(thread.id);
+			if (!messages.length || statuses[thread.id] !== 'stopped' || !board.liveWindows().has(window) || delivering.has(thread.id)) continue;
+			delivering.add(thread.id);
 			void (async () => {
 				try {
 					if (board.statuses()[thread.id] !== 'stopped' || !(await windowNames()).includes(window)) return;
@@ -66,9 +67,9 @@ export function useMessageDelivery(board: Board, state: State, statuses: Record<
 				} catch (err) {
 					board.setMessage(`✗ Couldn't tell #${thread.id} its messages: ${errorMessage(err)}`);
 				} finally {
-					delivering.current.delete(thread.id);
+					delivering.delete(thread.id);
 				}
 			})();
 		}
-	}, [state, statuses]);
+	});
 }

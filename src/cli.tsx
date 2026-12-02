@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { execa } from 'execa';
 import { render } from 'ink';
 import { App } from './app.js';
+import { BoardCore } from './core/core.js';
 import { claimBoard } from './requests.js';
 import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isHome, isRepo, loadState, projectProblem, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
@@ -195,7 +196,13 @@ if (cmd === 'project') {
 	writeClaudeSettings();
 	writeOoSkill();
 	claimBoard();
+	const core = new BoardCore();
 	// Rewrite only the lines that changed: redrawing the whole full-screen frame on each keystroke flashes.
-	render(<App />, { stdin: mouseStdin(), incrementalRendering: true });
+	const ink = render(<App core={core} />, { stdin: mouseStdin(), incrementalRendering: true });
 	reportMouse();
+	// After the first paint: the first statuses poll reads the whole events file.
+	setImmediate(() => core.start());
+	await ink.waitUntilExit();
+	// Stops the polls and loops, saving changes made in the last tick before quitting.
+	core.stop();
 }

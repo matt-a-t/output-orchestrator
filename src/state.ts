@@ -81,7 +81,7 @@ const ProjectSchema = z.object({
 	color: z.enum(COLORS),
 	// What w / W paste into a woken claude; empty means DEFAULT_WAKE_PROMPT.
 	wakePrompt: z.string().default(''),
-	// Minutes a thread's claude can sit stopped before the board closes its window (see useIdleClose); 0 never does.
+	// Minutes a thread's claude can sit stopped before the board closes its window (see startIdleClose); 0 never does.
 	closeIdleAfter: z.number().int().min(0).default(DEFAULT_CLOSE_IDLE_AFTER),
 	hooks: z.partialRecord(z.enum(HOOK_EVENTS), z.string()).default({}),
 	commands: z.array(CommandSchema).default([]),
@@ -149,7 +149,7 @@ const ThreadSchema = z.preprocess(
 		sessionId: z.string().optional(),
 		transcriptPath: z.string().optional(),
 		// Its plan was approved in a large conversation: once that claude has saved the checkpoints and stopped,
-		// the board swaps it for a fresh one on the plan (see useFreshStarts). Cleared by any move.
+		// the board swaps it for a fresh one on the plan (see startFreshStarts). Cleared by any move.
 		freshStart: z.boolean().optional(),
 		// Imported threads (see transcripts.ts) keep running where they were started instead of in a worktree.
 		cwd: z.string().optional(),
@@ -235,14 +235,15 @@ export function ensureDataDir(dir = DATA_DIR): void {
 	chmodSync(dir, 0o700);
 }
 
-export function loadState(file = STATE_FILE): State {
+/** The state in `file`, with the home project (at `home`) added if it's missing. */
+export function loadState(file = STATE_FILE, home = homedir()): State {
 	let raw: string;
 	try {
 		raw = readFileSync(file, 'utf8');
 	} catch {
-		return withHome({ version: 1, projects: [], threads: [] });
+		return withHome({ version: 1, projects: [], threads: [] }, home);
 	}
-	return withHome(StateSchema.parse(JSON.parse(raw)));
+	return withHome(StateSchema.parse(JSON.parse(raw)), home);
 }
 
 /** Whether `project` is the built-in one at the home directory. */

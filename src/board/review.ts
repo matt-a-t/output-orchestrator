@@ -84,7 +84,7 @@ async function tellClaude(board: Board, thread: Thread, prompt: string, claude: 
 
 /**
  * Resume a closed claude in the background to hear `prompt` (it may have been closed for sitting idle, see
- * useIdleClose), putting it in the inbox instead if it doesn't start, e.g. while "resume anyway?" is asked.
+ * startIdleClose), putting it in the inbox instead if it doesn't start, e.g. while "resume anyway?" is asked.
  * Returns the end of the board's message about it.
  */
 function wakeToTell(board: Board, thread: Thread, prompt: string): string {

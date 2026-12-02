@@ -1,32 +1,25 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
-import { errorMessage, resultMessage } from './errors.js';
-import type { PrStatus } from './prHost.js';
+import { resultMessage } from './errors.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
-import type { Board } from './board/board.js';
+import { boardOn, type BoardUi } from './board/board.js';
+import type { BoardCore } from './core/core.js';
+import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';
 import { Footer } from './board/footer.js';
-import { useIdleClose } from './board/idle.js';
-import { useContainerSweep } from './board/containers.js';
-import { useFreshStarts } from './board/claude.js';
 import { ImportList, ImportProject } from './board/importPicker.js';
 import { KeysView } from './board/keysView.js';
-import { jobsWarning, useJobs } from './board/jobs.js';
-import { usePendingLocal } from './board/local.js';
-import { useMessageDelivery } from './board/messages.js';
+import { jobsWarning } from './board/jobs.js';
 import { NewThread } from './board/newThread.js';
-import { checkPr } from './board/pr.js';
-import { useRequests } from './board/requests.js';
 import { RunPicker, runTarget, type RunTarget } from './board/runPicker.js';
-import { usePrPoll, useRestoreCarried, useStateFile, useStatuses, useTmux, useUnreviewed } from './board/watchers.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
-import { applyRequest, byPriority, matchesSearch, priorityOf, setColumn as moveTo, withPriority } from './threads.js';
+import { applyRequest, byPriority, matchesSearch, priorityOf, withPriority } from './threads.js';
 import { closeOoWindows, ooWindows, threadWindowName } from './tmux.js';
 
 /** What fills the space between the title and the footer: the columns, or a view in their place. */
@@ -43,10 +36,10 @@ type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: 
 
 const BOARD: Screen = { kind: 'board' };
 
-export function App() {
+export function App({ core }: { core: BoardCore }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state, setState, stateRef } = useStateFile();
+	const { state, unreviewed, merge, jobs } = useCore(core);
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -65,20 +58,11 @@ export function App() {
 	shownColumnsRef.current = shownColumns;
 	const [message, setMessage] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
-	// Local in/out and waking, running per thread while the board stays usable.
-	const jobs = useJobs(setMessage);
 	const [screen, setScreen] = useState<Screen>(BOARD);
 	const toBoard = () => setScreen(BOARD);
 	// The new-thread form (n) or the project's commands to run (r).
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const closeOverlay = () => setOverlay(null);
-	const { statuses, statusesRef, sessionStarts, statusSince } = useStatuses(stateRef, setState);
-	const { liveWindowsRef, refreshWindows, runsRef, refreshRuns } = useTmux();
-	const { unreviewed, recheckUnreviewed } = useUnreviewed(stateRef, statuses, liveWindowsRef);
-	useRestoreCarried(stateRef);
-	const pendingLocal = useRef(new Map<string, boolean>());
-	// The merge status of open PRs, from the PR poll; not saved, since the poll refills it on startup.
-	const [merge, setMerge] = useState<Record<string, PrStatus>>({});
 	const detailsThread = screen.kind === 'details' ? state.threads.find(t => t.id === screen.threadId) : undefined;
 	// The screen as shown: the board again if the thread whose details were open has gone.
 	const shown: Screen = screen.kind === 'details' && !detailsThread ? BOARD : screen;
@@ -98,8 +82,6 @@ export function App() {
 		setMessage(no ? question : `${question} y to confirm`);
 	};
 
-	const projectByName = (name: string) => stateRef.current.projects.find(p => p.name === name);
-
 	const visible = (t: Thread, f = filter, q = search.query, columns = shownColumns) =>
 		columns.includes(t.column) && (!f || t.project === f) && matchesSearch(t, q);
 	const columnThreads = (column: Column, f = filter, q = search.query) => byPriority(state.threads.filter(t => t.column === column && visible(t, f, q)));
@@ -108,15 +90,6 @@ export function App() {
 	const row = Math.min(cursor.row, Math.max(0, colThreads.length - 1));
 	const selected: Thread | undefined = colThreads[row];
 
-	const updateThread = (id: string, patch: Partial<Thread>) =>
-		setState(s => ({
-			...s,
-			threads: s.threads.map(t => (t.id === id ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t)),
-		}));
-
-	/** Move the thread to the bottom of the column. */
-	const setColumn = (id: string, column: Column, patch: Partial<Thread> = {}) => setState(s => moveTo(s, id, column, patch));
-
 	const reorder = (thread: Thread, delta: number) => {
 		const neighbour = colThreads[row + delta];
 		if (!neighbour) return;
@@ -124,7 +97,7 @@ export function App() {
 		if (priorityOf(neighbour) !== priorityOf(thread)) {
 			return setMessage(`⚠ #${thread.id} is at the ${delta < 0 ? 'top' : 'bottom'} of its ${priorityOf(thread)} priority threads — ! changes its priority`);
 		}
-		setState(s => {
+		core.setState(s => {
 			const threads = [...s.threads];
 			const a = threads.findIndex(t => t.id === thread.id);
 			const b = threads.findIndex(t => t.id === neighbour.id);
@@ -137,32 +110,21 @@ export function App() {
 	/** !: the next priority (normal, high, low), keeping the cursor on the thread as it moves up or down the column. */
 	const cyclePriority = (thread: Thread) => {
 		const priority = PRIORITIES[(PRIORITIES.indexOf(priorityOf(thread)) + 2) % PRIORITIES.length]!;
-		updateThread(thread.id, withPriority(priority));
+		core.updateThread(thread.id, withPriority(priority));
 		const column = byPriority(colThreads.map(t => (t.id === thread.id ? { ...t, ...withPriority(priority) } : t)));
 		setCursor({ col: cursor.col, row: column.findIndex(t => t.id === thread.id) });
 		setMessage(`#${thread.id} is ${priority} priority`);
 	};
 
-	const run = async (fn: () => Promise<void>, label = 'waiting for popup') => {
-		setBusy(label);
-		try {
-			await fn();
-		} catch (err) {
-			setMessage(`✗ ${errorMessage(err)}`);
-		} finally {
-			setBusy(null);
-		}
-	};
-
 	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
-		const runs = runsRef.current.size;
-		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
-		const working = stateRef.current.threads
-			.filter(t => statusesRef.current[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
+		const runs = core.runs().size;
+		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
+		const working = core.state().threads
+			.filter(t => core.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
-		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(jobs.jobs());
+		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(core.jobs());
 		const count = [
 			windows.length ? `${windows.length} window${windows.length === 1 ? '' : 's'}` : '',
 			runs ? `${runs} run${runs === 1 ? '' : 's'}` : '',
@@ -178,61 +140,43 @@ export function App() {
 		);
 	};
 
-	const board: Board = {
-		store: {
-			get: () => stateRef.current,
-			update: fn => {
-				stateRef.current = fn(stateRef.current);
-				setState(fn);
-			},
-		},
-		state: () => stateRef.current,
-		setState,
-		updateThread,
-		setColumn,
-		project: projectByName,
-		statuses: () => statusesRef.current,
-		statusSince,
-		liveWindows: () => liveWindowsRef.current,
-		sessionStarts,
-		refreshWindows,
-		runs: () => runsRef.current,
-		refreshRuns,
-		recheckUnreviewed,
-		setMerge,
-		pendingLocal: pendingLocal.current,
+	// What the board's actions show, here: built afresh each render, but reading the latest of everything through refs.
+	const ui: BoardUi = {
 		setMessage,
 		setBusy,
-		run,
-		jobs: jobs.jobs,
-		startJob: jobs.startJob,
 		ask,
-		shown: () => stateRef.current.threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
+		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
 		openDetails: (thread, tab) => setScreen({ kind: 'details', threadId: thread.id, tab }),
 		showAtEnd: column =>
 			setCursor({
 				col: shownColumnsRef.current.indexOf(column),
-				row: stateRef.current.threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
+				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
-	useRequests(board);
-	usePendingLocal(board, statuses, jobs.shown);
-	useMessageDelivery(board, state, statuses);
-	useIdleClose(board);
-	useContainerSweep(board);
-	useFreshStarts(board, state, statuses);
-	usePrPoll(stateRef, setMerge, thread => checkPr(board, thread));
+	const board = boardOn(core, ui);
+	const { run } = board;
+	// The core's messages land on the message line, and its questions and busy line show here too.
+	const uiRef = useRef(ui);
+	uiRef.current = ui;
+	useEffect(() => {
+		const unsay = core.onSay(setMessage);
+		const detach = core.attach(() => uiRef.current);
+		return () => {
+			detach();
+			unsay();
+		};
+	}, []);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
-		const project = projectByName(filter ?? selected?.project ?? '') ?? state.projects[0]!;
+		const project = core.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
 		setOverlay({ kind: 'newThread', project });
 	};
 
 	/** Import from the filtered project, asking which one when there's no filter (and more than one). */
 	const startImport = () => {
-		const filtered = filter ? projectByName(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
+		const filtered = filter ? core.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
 		if (filtered) return openPicker(filtered);
 		setScreen({ kind: 'importProject' });
 	};
@@ -304,7 +248,7 @@ export function App() {
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
 		if (search.key(input, key)) return;
-		if (input === 'q') return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
+		if (input === 'q') return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {
@@ -337,7 +281,7 @@ export function App() {
 		}
 		if (input === 'N') return startImport();
 		if (input === 'r') {
-			const project = projectByName(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+			const project = core.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
 			if (!project) return setMessage('⚠ Run whose commands? Highlight a thread, or p to filter to a project');
 			return setOverlay({ kind: 'run', target: runTarget(board, project, selected) });
 		}
@@ -361,7 +305,7 @@ export function App() {
 	const renderScreen = () => {
 		switch (shown.kind) {
 			case 'projects':
-				return <ProjectsView state={state} setState={setState} onClose={toBoard} />;
+				return <ProjectsView state={state} setState={core.setState} onClose={toBoard} />;
 			case 'details':
 				return (
 					<Details
@@ -396,7 +340,7 @@ export function App() {
 						active={!busy && !overlay && !confirm && !search.typing}
 						unreviewed={unreviewed}
 						merge={merge}
-						jobs={jobs.shown}
+						jobs={jobs}
 						layout={columnsLayout}
 						onPick={pickingThread ? target => pickBlocker(pickingThread, target) : undefined}
 					/>
@@ -409,7 +353,7 @@ export function App() {
 			<Box justifyContent="space-between" width={width}>
 				<Text bold>
 					output-orchestrator
-					{busy ? <Text color="cyan"> ● busy</Text> : jobs.shown.size ? <Text color="cyan"> ● {jobs.shown.size} in background</Text> : null}
+					{busy ? <Text color="cyan"> ● busy</Text> : jobs.size ? <Text color="cyan"> ● {jobs.size} in background</Text> : null}
 				</Text>
 				<Text dimColor>
 					filter: {filter ?? 'all'}
