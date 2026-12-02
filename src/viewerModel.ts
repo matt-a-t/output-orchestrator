@@ -1,6 +1,8 @@
 // The diff viewer's (viewer.tsx) workings that don't need a terminal: splitting a diff into files,
-// finding hunks and search matches in delta's output, and the context steps.
+// finding hunks and search matches in delta's output, the context steps and scrolling sideways.
 
+import sliceAnsi from 'slice-ansi';
+import stringWidth from 'string-width';
 import { sanitize } from './sanitize.js';
 
 /** One file's part of a unified diff. `oldPath` differs from `path` only for renames. */
@@ -120,14 +122,19 @@ export function nextRow(rows: number[], top: number, dir: 1 | -1): number | unde
 	return dir === 1 ? rows.find(row => row > top) : rows.findLast(row => row < top);
 }
 
-/** Where a search matched: the file's index and the row in its delta output. */
-export type Match = { file: number; row: number };
+/** Where a search matched: the file's index, the row in its delta output and the column its first match on that row starts at. */
+export type Match = { file: number; row: number; column: number };
 
 /** Every row of every file (as plain lines) containing `query`, ignoring case, in order. */
 export function findMatches(files: string[][], query: string): Match[] {
 	const needle = query.toLowerCase();
 	if (!needle) return [];
-	return files.flatMap((lines, file) => lines.flatMap((line, row) => (line.toLowerCase().includes(needle) ? [{ file, row }] : [])));
+	return files.flatMap((lines, file) =>
+		lines.flatMap((line, row) => {
+			const at = line.toLowerCase().indexOf(needle);
+			return at === -1 ? [] : [{ file, row, column: stringWidth(line.slice(0, at)) }];
+		}),
+	);
 }
 
 /** The match after (dir 1) or before (dir -1) row `row` of file `file`, wrapping around; undefined if there are none. */
@@ -140,4 +147,59 @@ export function nextMatch(matches: Match[], file: number, row: number, dir: 1 | 
 /** A scroll position that keeps the last screenful full and doesn't go above the top. */
 export function clampScroll(top: number, total: number, height: number): number {
 	return Math.max(0, Math.min(top, total - height));
+}
+
+// Columns a tab may take in delta's output (its --tabs is 4 by default, so this errs wide), and room for its line-number gutter.
+const TAB_COLUMNS = 8;
+const GUTTER_ROOM = 16;
+
+/** A width for delta that fits a file's diff (its raw text) without wrapping: its widest line, tabs expanded, plus room for the gutter. */
+export function diffWidth(text: string): number {
+	const widest = text.split('\n').reduce((n, line) => Math.max(n, stringWidth(line.replaceAll('\t', ' '.repeat(TAB_COLUMNS)))), 0);
+	return widest + GUTTER_ROOM;
+}
+
+/** The widest of delta's lines (as plain text), not counting the spaces it pads them with. */
+export function linesWidth(plain: string[]): number {
+	return plain.reduce((n, line) => Math.max(n, stringWidth(line.trimEnd())), 0);
+}
+
+// delta's line-number gutter in its default format, e.g. `  1 ⋮  2 │`. Not there without line numbers,
+// with a custom line-numbers-*-format or side by side, and on the file and hunk header lines.
+const GUTTER = /^[ \d]*⋮[ \d]*│/;
+
+/** How wide a line's (as plain text) line-number gutter is, which stays put while the rest scrolls sideways; 0 if it has none. */
+export function lineGutter(plain: string): number {
+	const gutter = GUTTER.exec(plain)?.[0];
+	return gutter ? stringWidth(gutter) : 0;
+}
+
+// Columns kept in view before a match scrolled to sideways.
+const MATCH_LEAD = 8;
+
+/**
+ * The sideways scroll that shows a match `width` columns wide at `column` of a line with a `gutter`-wide gutter, in a
+ * window `columns` wide: `left` if it's already in view, else one leaving a few columns before it.
+ */
+export function leftForMatch(column: number, width: number, gutter: number, left: number, columns: number): number {
+	const start = column - gutter;
+	// A match in the gutter (a line number) is always in view.
+	if (start < 0 || (start >= left && start + width <= left + columns - gutter)) return left;
+	return Math.max(0, start - MATCH_LEAD);
+}
+
+/** The furthest a file whose widest line is `width` columns can scroll sideways in a window `columns` wide. */
+export function maxLeft(width: number, columns: number): number {
+	return Math.max(0, width - columns);
+}
+
+// The colour codes ending a line, such as the background delta fills the rest of an added line with.
+const TRAILING_CODES = /(?:\x1b\[[0-?]*[ -/]*[@-~])+$/;
+
+/** `width` columns of `line` (colour codes kept) scrolled `left` columns sideways, its first `gutter` columns pinned. */
+export function sliceRow(line: string, left: number, width: number, gutter = 0): string {
+	if (!left) return line;
+	// Scrolled past a line's end, its background still fills the row.
+	const rest = sliceAnsi(line, gutter + left, left + width) || (TRAILING_CODES.exec(line)?.[0] ?? '');
+	return (gutter ? sliceAnsi(line, 0, gutter) : '') + rest;
 }
