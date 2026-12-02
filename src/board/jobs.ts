@@ -1,6 +1,5 @@
 // Slow actions on one thread (Local in/out, waking) run in the background, so the board stays usable meanwhile.
 
-import { useRef, useState } from 'react';
 import { errorMessage } from '../errors.js';
 import type { Thread } from '../state.js';
 import type { Board } from './board.js';
@@ -37,14 +36,6 @@ export function jobTracker(setMessage: (message: string) => void, changed: (jobs
 			}
 		},
 	};
-}
-
-/** The board's jobs, with `shown` a copy that re-renders the board when one starts or ends. */
-export function useJobs(setMessage: (message: string) => void): Jobs & { shown: ReadonlyMap<string, Job> } {
-	const [shown, setShown] = useState<ReadonlyMap<string, Job>>(new Map());
-	const tracker = useRef<Jobs>(null);
-	tracker.current ??= jobTracker(setMessage, setShown);
-	return { ...tracker.current, shown };
 }
 
 const busyMessage = (thread: Thread, job: Job) => `⚠ #${thread.id} is busy (${job.label})`;

@@ -1,9 +1,9 @@
 import { unwatchFile, watchFile } from 'node:fs';
-import { useEffect } from 'react';
 import { errorMessage, resultMessage } from '../errors.js';
 import { RequestReader, requestsFile, respond, type Request, type Response } from '../requests.js';
 import { draftPr, withTicket } from '../prHost.js';
 import { applyRequest, forwardsPorts, moveProblem } from '../threads.js';
+import type { BoardCore } from '../core/core.js';
 import type { Board, Outcome } from './board.js';
 import { jobProblem } from './jobs.js';
 import { enterLocal, leaveLocal, localJob, localProblem } from './local.js';
@@ -67,35 +67,33 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 	}
 }
 
-/** Apply `oo thread …` requests (see requests.ts), one at a time. */
-export function useRequests(board: Board) {
-	useEffect(() => {
-		const reader = new RequestReader();
-		let queue = Promise.resolve();
-		const poll = () => {
-			for (const request of reader.read()) {
-				queue = queue.then(async () => {
-					const handled =
-						request.op === 'local'
-							? localRequest(board, request)
-							: request.op === 'pr'
-								? prRequest(board, request)
-								: request.op === 'send'
-									? messageRequest(board, request)
-									: applyRequest(board.store, request);
-					const response = await handled.catch(err => ({
-						id: request.id,
-						ok: false,
-						message: errorMessage(err),
-					}));
-					respond(response);
-					board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
-					await board.refreshWindows();
-				});
-			}
-		};
-		poll();
-		watchFile(requestsFile(), { interval: 500 }, poll);
-		return () => unwatchFile(requestsFile(), poll);
-	}, []);
+/** Apply `oo thread …` requests (see requests.ts), one at a time, until the returned function is called. */
+export function startRequests(core: BoardCore, board: Board): () => void {
+	const reader = new RequestReader(core.dir);
+	let queue = Promise.resolve();
+	const poll = () => {
+		for (const request of reader.read()) {
+			queue = queue.then(async () => {
+				const handled =
+					request.op === 'local'
+						? localRequest(board, request)
+						: request.op === 'pr'
+							? prRequest(board, request)
+							: request.op === 'send'
+								? messageRequest(board, request)
+								: applyRequest(board.store, request);
+				const response = await handled.catch(err => ({
+					id: request.id,
+					ok: false,
+					message: errorMessage(err),
+				}));
+				respond(response, core.dir);
+				board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
+				await board.refreshWindows();
+			});
+		}
+	};
+	poll();
+	watchFile(requestsFile(core.dir), { interval: 500 }, poll);
+	return () => unwatchFile(requestsFile(core.dir), poll);
 }

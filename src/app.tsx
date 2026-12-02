@@ -11,17 +11,10 @@ import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';
 import { Footer } from './board/footer.js';
-import { useIdleClose } from './board/idle.js';
-import { useContainerSweep } from './board/containers.js';
-import { useFreshStarts } from './board/claude.js';
 import { ImportList, ImportProject } from './board/importPicker.js';
 import { KeysView } from './board/keysView.js';
-import { jobsWarning, useJobs } from './board/jobs.js';
-import { usePendingLocal } from './board/local.js';
-import { useMessageDelivery } from './board/messages.js';
+import { jobsWarning } from './board/jobs.js';
 import { NewThread } from './board/newThread.js';
-import { checkPr } from './board/pr.js';
-import { useRequests } from './board/requests.js';
 import { RunPicker, runTarget, type RunTarget } from './board/runPicker.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
@@ -46,7 +39,7 @@ const BOARD: Screen = { kind: 'board' };
 export function App({ core }: { core: BoardCore }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state, statuses, unreviewed, merge } = useCore(core);
+	const { state, unreviewed, merge, jobs } = useCore(core);
 	const { setState } = core;
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
@@ -66,14 +59,11 @@ export function App({ core }: { core: BoardCore }) {
 	shownColumnsRef.current = shownColumns;
 	const [message, setMessage] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
-	// Local in/out and waking, running per thread while the board stays usable.
-	const jobs = useJobs(setMessage);
 	const [screen, setScreen] = useState<Screen>(BOARD);
 	const toBoard = () => setScreen(BOARD);
 	// The new-thread form (n) or the project's commands to run (r).
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const closeOverlay = () => setOverlay(null);
-	const pendingLocal = useRef(new Map<string, boolean>());
 	const detailsThread = screen.kind === 'details' ? state.threads.find(t => t.id === screen.threadId) : undefined;
 	// The screen as shown: the board again if the thread whose details were open has gone.
 	const shown: Screen = screen.kind === 'details' && !detailsThread ? BOARD : screen;
@@ -144,11 +134,11 @@ export function App({ core }: { core: BoardCore }) {
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
 		const runs = core.runs().size;
-		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
+		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
 		const working = core.state().threads
 			.filter(t => core.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
-		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(jobs.jobs());
+		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(core.jobs());
 		const count = [
 			windows.length ? `${windows.length} window${windows.length === 1 ? '' : 's'}` : '',
 			runs ? `${runs} run${runs === 1 ? '' : 's'}` : '',
@@ -180,12 +170,12 @@ export function App({ core }: { core: BoardCore }) {
 		refreshRuns: core.refreshWindows,
 		recheckUnreviewed: core.recheckUnreviewed,
 		setMerge: core.setMerge,
-		pendingLocal: pendingLocal.current,
+		pendingLocal: core.pendingLocal,
 		setMessage,
 		setBusy,
 		run,
-		jobs: jobs.jobs,
-		startJob: jobs.startJob,
+		jobs: core.jobs,
+		startJob: core.startJob,
 		ask,
 		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
@@ -196,18 +186,17 @@ export function App({ core }: { core: BoardCore }) {
 				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
-	useRequests(board);
-	usePendingLocal(board, statuses, jobs.shown);
-	useMessageDelivery(board, state, statuses);
-	useIdleClose(board);
-	useContainerSweep(board);
-	useFreshStarts(board, state, statuses);
-	// The PR poll checks PRs with the latest render's board.
+	// The core's loops act through the latest render's board, until the core holds the board itself.
 	const boardRef = useRef(board);
 	boardRef.current = board;
 	useEffect(() => {
-		core.start({ checkPr: thread => checkPr(boardRef.current, thread) });
-		return () => core.stop();
+		const latest = new Proxy({} as Board, { get: (_, key) => boardRef.current[key as keyof Board] });
+		const unsay = core.onSay(setMessage);
+		core.start(latest);
+		return () => {
+			core.stop();
+			unsay();
+		};
 	}, []);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
@@ -290,7 +279,7 @@ export function App({ core }: { core: BoardCore }) {
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
 		if (search.key(input, key)) return;
-		if (input === 'q') return ask(`Quit?${jobsWarning(jobs.jobs())}`, exit);
+		if (input === 'q') return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {
@@ -382,7 +371,7 @@ export function App({ core }: { core: BoardCore }) {
 						active={!busy && !overlay && !confirm && !search.typing}
 						unreviewed={unreviewed}
 						merge={merge}
-						jobs={jobs.shown}
+						jobs={jobs}
 						layout={columnsLayout}
 						onPick={pickingThread ? target => pickBlocker(pickingThread, target) : undefined}
 					/>
@@ -395,7 +384,7 @@ export function App({ core }: { core: BoardCore }) {
 			<Box justifyContent="space-between" width={width}>
 				<Text bold>
 					output-orchestrator
-					{busy ? <Text color="cyan"> ● busy</Text> : jobs.shown.size ? <Text color="cyan"> ● {jobs.shown.size} in background</Text> : null}
+					{busy ? <Text color="cyan"> ● busy</Text> : jobs.size ? <Text color="cyan"> ● {jobs.size} in background</Text> : null}
 				</Text>
 				<Text dimColor>
 					filter: {filter ?? 'all'}

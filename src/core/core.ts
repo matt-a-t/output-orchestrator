@@ -2,6 +2,15 @@
 // live data the polls keep. Clients (the terminal board) read it through a snapshot and `subscribe`.
 
 import { join } from 'node:path';
+import type { Board } from '../board/board.js';
+import { startContainerSweep } from '../board/containers.js';
+import { startFreshStarts } from '../board/claude.js';
+import { startIdleClose } from '../board/idle.js';
+import { jobTracker, type Job, type Jobs } from '../board/jobs.js';
+import { startPendingLocal } from '../board/local.js';
+import { startMessageDelivery } from '../board/messages.js';
+import { checkPr } from '../board/pr.js';
+import { startRequests } from '../board/requests.js';
 import type { RunStatus } from '../commands.js';
 import type { PrStatus } from '../prHost.js';
 import { DATA_DIR, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
@@ -32,6 +41,8 @@ export type Snapshot = {
 	unreviewed: Set<string>;
 	/** The merge status of open PRs, from the PR poll; not saved, since the poll refills it on startup. */
 	merge: Record<string, PrStatus>;
+	/** What each thread is doing in the background (see jobs.ts), by thread id. */
+	jobs: ReadonlyMap<string, Job>;
 };
 
 /** The parts of the snapshot that aren't saved, which the polls keep current. */
@@ -41,6 +52,8 @@ export type Live = Omit<Snapshot, 'state'>;
 export type Update<T> = T | ((current: T) => T);
 
 export class BoardCore {
+	/** The data directory: the state file, the claude hooks' events, `oo thread`'s requests. */
+	readonly dir: string;
 	/** The state file. */
 	readonly file: string;
 	/** The claude hooks' events (see status.ts). */
@@ -48,6 +61,7 @@ export class BoardCore {
 	#state: State;
 	#snapshot: Snapshot;
 	#listeners = new Set<() => void>();
+	#sayListeners = new Set<(message: string) => void>();
 	/** The state file as this core last wrote it, so the file watcher can tell its own writes from others'. */
 	saved: Saved | null = null;
 	#saving = false;
@@ -58,26 +72,43 @@ export class BoardCore {
 	readonly sessionStarts = new Map<string, number>();
 	/** Check threads for uncommitted changes (see unreviewedChecker). */
 	readonly recheck: (ids: string[] | 'all') => Promise<void>;
+	// `oo thread local` moves waiting for the thread's claude to finish its turn: thread id → entering.
+	readonly pendingLocal = new Map<string, boolean>();
+	#jobs: Jobs;
 
 	/** The board kept in `dir` (DATA_DIR unless a test gives its own). */
 	constructor(dir = DATA_DIR) {
+		this.dir = dir;
 		this.file = join(dir, 'state.json');
 		this.eventsFile = join(dir, 'events.jsonl');
 		this.#state = loadState(this.file);
-		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {} };
+		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map() };
 		this.recheck = unreviewedChecker(this);
+		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
 		// As loaded, with anything loading fills in (the home project), like every later change.
 		this.#scheduleSave();
 	}
 
 	/**
-	 * Start the polls, until `stop`. `checkPr` checks a thread's PR for the PR poll: it needs the whole
-	 * board, which the client holds until the core does.
+	 * Start the polls and the loops that act on what they see, until `stop`. The loops act through `board`,
+	 * which the client holds until the core does: it has to read the latest of everything, like the core.
 	 */
-	start({ checkPr }: { checkPr: (thread: Thread) => Promise<void> }): void {
+	start(board: Board): void {
 		if (this.#stops.length) return;
 		restoreCarried(this);
-		this.#stops = [startStateFile(this), startStatuses(this), startTmux(this), startUnreviewed(this), startPrPoll(this, checkPr)];
+		this.#stops = [
+			startStateFile(this),
+			startStatuses(this),
+			startTmux(this),
+			startUnreviewed(this),
+			startPrPoll(this, thread => checkPr(board, thread)),
+			startRequests(this, board),
+			startIdleClose(board),
+			startMessageDelivery(this, board),
+			startFreshStarts(this, board),
+			startPendingLocal(this, board),
+			startContainerSweep(this, board),
+		];
 	}
 
 	/** Stop every poll and watcher, saving anything not yet saved. */
@@ -97,6 +128,24 @@ export class BoardCore {
 	runs = (): Map<string, RunStatus> => this.#snapshot.runs;
 	unreviewed = (): Set<string> => this.#snapshot.unreviewed;
 	merge = (): Record<string, PrStatus> => this.#snapshot.merge;
+	jobs = (): ReadonlyMap<string, Job> => this.#snapshot.jobs;
+
+	/**
+	 * Run fn in the background as the thread's job, refused (with a message) while it has one; see jobTracker.
+	 * Key handlers `void` it; a request awaits it.
+	 */
+	startJob = (thread: Thread, job: Job, fn: () => Promise<void>): Promise<void> => this.#jobs.startJob(thread, job, fn);
+
+	/** Tell the clients something, for their message line. */
+	say = (message: string): void => {
+		for (const listener of this.#sayListeners) listener(message);
+	};
+
+	/** Call `listener` with everything the core says, until the returned function is called. */
+	onSay = (listener: (message: string) => void): (() => void) => {
+		this.#sayListeners.add(listener);
+		return () => void this.#sayListeners.delete(listener);
+	};
 
 	/** Call `listener` after every change, until the returned function is called. */
 	subscribe = (listener: () => void): (() => void) => {
@@ -113,8 +162,33 @@ export class BoardCore {
 		this.#changed({ state });
 	};
 
-	/** Replace some of the live data, telling the listeners. */
-	setLive = (patch: Partial<Live>): void => this.#changed(patch);
+	/** Replace some of the live data, telling the listeners. With nothing, just redraw (e.g. for data kept elsewhere). */
+	setLive = (patch: Partial<Live> = {}): void => this.#changed(patch);
+
+	/**
+	 * Run `fn` now, and again whenever any of the values `select` picks changes (by identity), at most once a
+	 * tick and after the change that set it off has finished. Returns the function that stops it.
+	 */
+	watch = (select: () => readonly unknown[], fn: () => void): (() => void) => {
+		let last = select();
+		let queued = false;
+		let stopped = false;
+		const unsubscribe = this.subscribe(() => {
+			const next = select();
+			if (queued || next.every((v, i) => v === last[i])) return;
+			queued = true;
+			queueMicrotask(() => {
+				queued = false;
+				last = select();
+				if (!stopped) fn();
+			});
+		});
+		fn();
+		return () => {
+			stopped = true;
+			unsubscribe();
+		};
+	};
 
 	setMerge = (next: Update<Record<string, PrStatus>>): void => {
 		const merge = typeof next === 'function' ? next(this.#snapshot.merge) : next;
