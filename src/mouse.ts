@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 
-export type MouseButton = 'left' | 'middle' | 'right' | 'wheelUp' | 'wheelDown';
-// x and y are 0-based cells from the window's top left.
-export type MouseEvent = { button: MouseButton; x: number; y: number };
+export type MouseButton = 'left' | 'middle' | 'right' | 'wheelUp' | 'wheelDown' | 'wheelLeft' | 'wheelRight';
+// x and y are 0-based cells from the window's top left; shift is whether shift was held (for the wheel, as terminals pass it on clicks).
+export type MouseEvent = { button: MouseButton; x: number; y: number; shift: boolean };
 
-const BUTTONS: Record<number, MouseButton> = { 0: 'left', 1: 'middle', 2: 'right', 64: 'wheelUp', 65: 'wheelDown' };
+// 66 and 67 are the sideways wheel, or a trackpad's sideways swipe.
+const BUTTONS: Record<number, MouseButton> = { 0: 'left', 1: 'middle', 2: 'right', 64: 'wheelUp', 65: 'wheelDown', 66: 'wheelLeft', 67: 'wheelRight' };
 
 // SGR mouse reports: ESC [ < button ; x ; y, then M for a press or m for a release.
 const REPORT = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
@@ -30,7 +31,7 @@ export function mouseStdin(stdin: NodeJS.ReadStream = process.stdin): NodeJS.Rea
 		const rest = text.replace(REPORT, (_, code: string, x: string, y: string, kind: string) => {
 			// Ignore modifier (4/8/16) and motion (32) bits on clicks; wheel codes keep theirs off anyway.
 			const button = BUTTONS[Number(code) >= 64 ? Number(code) & ~28 : Number(code) & 3];
-			if (button && kind === 'M') mouse.emit('press', { button, x: Number(x) - 1, y: Number(y) - 1 });
+			if (button && kind === 'M') mouse.emit('press', { button, x: Number(x) - 1, y: Number(y) - 1, shift: (Number(code) & 4) !== 0 });
 			return '';
 		});
 		if (rest) proxy.write(rest);

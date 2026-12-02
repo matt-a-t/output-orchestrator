@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { execa } from 'execa';
 import { Box, measureElement, render, Text, useApp, useInput, useWindowSize, type DOMElement, type Key } from 'ink';
 import { errorMessage } from './errors.js';
-import { mouse, mouseStdin, reportMouse } from './mouse.js';
+import { mouse, mouseStdin, reportMouse, type MouseEvent } from './mouse.js';
 import { OO_COMMAND } from './status.js';
 import { TabBar } from './tabBar.js';
 import { shellQuote } from './tmux.js';
@@ -15,13 +15,18 @@ import {
 	clampScroll,
 	contextLabel,
 	CONTEXT_STEPS,
+	diffWidth,
 	fileLabel,
 	findMatches,
 	fitTabs,
 	hunkRows,
+	lineGutter,
+	linesWidth,
+	maxLeft,
 	nextMatch,
 	nextRow,
 	plainLines,
+	sliceRow,
 	splitPatch,
 	stepContext,
 	type FilePatch,
@@ -50,7 +55,7 @@ export type ViewSpec = {
 };
 
 /** Where the viewer was, saved in its directory on the way out so it comes back there (e.g. after S). */
-type Place = { tab: number; file: number; tops: number[]; fileTops: [number, number][]; contexts: [number, number][] };
+type Place = { tab: number; file: number; tops: number[]; fileTops: [number, number][]; fileLefts?: [number, number][]; contexts: [number, number][] };
 
 /** A shell command running the viewer on `spec`, from the directory `dir` it keeps its files in. */
 export function viewerShellCommand(dir: string, spec: ViewSpec): string {
@@ -69,10 +74,12 @@ const STATUS_LETTERS: Record<FilePatch['status'], [string, string]> = {
 // Rows of context kept above a search match or hunk jumped to.
 const LEAD = 3;
 const WHEEL_ROWS = 3;
+// Columns H/L, </> and the sideways wheel scroll the diff at a time.
+const SIDEWAYS_COLUMNS = 8;
 
-/** One file's diff through delta, `width` columns wide, as lines; the diff as it is if delta isn't installed. */
+/** One file's diff through delta, `width` columns wide and never wrapped, as lines; the diff as it is if delta isn't installed. */
 async function deltaLines(text: string, width: number, options: string[] = []): Promise<string[]> {
-	const delta = await execa('delta', ['--paging=never', '--navigate', `--width=${width}`, ...options], { input: text, reject: false });
+	const delta = await execa('delta', ['--paging=never', '--navigate', `--width=${width}`, '--wrap-max-lines=0', ...options], { input: text, reject: false });
 	const out = delta.exitCode === 0 ? delta.stdout : text;
 	return out.replace(/\n$/, '').split('\n');
 }
@@ -103,7 +110,8 @@ function gitDiff(args: string[], context: number): string[] {
 	return ['-c', 'core.quotePath=false', args[0]!, '--no-color', '--no-ext-diff', `-U${context}`, ...args.slice(1)];
 }
 
-type Rendered = { lines: string[]; plain: string[]; hunks: number[] };
+// `width` is the widest line's, which can be wider than the window, since long lines aren't wrapped but scrolled sideways.
+type Rendered = { lines: string[]; plain: string[]; hunks: number[]; width: number };
 
 function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePatch[]; place?: Place; onExit: (status: number, place: Place) => void }) {
 	const { exit } = useApp();
@@ -115,6 +123,8 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 	// Scroll of tab 1 and tab 2; tab 3's is per file.
 	const [tops, setTops] = useState(place?.tops ?? [0, 0]);
 	const [fileTops, setFileTops] = useState(new Map(place?.fileTops));
+	// How far tab 3 is scrolled sideways, per file.
+	const [fileLefts, setFileLefts] = useState(new Map(place?.fileLefts));
 	const [contexts, setContexts] = useState(new Map(place?.contexts));
 	const [rendered, setRendered] = useState(new Map<string, Rendered>());
 	const [search, setSearch] = useState<string | null>(null);
@@ -133,9 +143,10 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		const key = cacheKey(i, ctx);
 		const cached = rendered.get(key);
 		if (cached) return cached;
-		const lines = await deltaLines(await fileDiff(spec, files[i]!, ctx), columns, spec.delta);
+		const text = await fileDiff(spec, files[i]!, ctx);
+		const lines = await deltaLines(text, Math.max(columns, diffWidth(text)), spec.delta);
 		const plain = plainLines(lines);
-		const result = { lines, plain, hunks: hunkRows(plain) };
+		const result = { lines, plain, hunks: hunkRows(plain), width: linesWidth(plain) };
 		setRendered(map => new Map(map).set(key, result));
 		return result;
 	};
@@ -155,7 +166,10 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		if (onTab === 2) setFileTops(map => new Map(map).set(onFile, clamped));
 		else setTops(t => t.map((v, i) => (i === onTab ? clamped : v)));
 	};
-	const currentPlace = (): Place => ({ tab, file, tops, fileTops: [...fileTops], contexts: [...contexts] });
+	const left = Math.min(fileLefts.get(file) ?? 0, maxLeft(current?.width ?? 0, columns));
+	const setLeft = (value: number, onFile = file, width = current?.width ?? 0) =>
+		setFileLefts(map => new Map(map).set(onFile, Math.max(0, Math.min(value, maxLeft(width, columns)))));
+	const currentPlace = (): Place => ({ tab, file, tops, fileTops: [...fileTops], fileLefts: [...fileLefts], contexts: [...contexts] });
 	const close = (status: number) => {
 		onExit(status, currentPlace());
 		exit();
@@ -217,7 +231,10 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 	};
 
 	useEffect(() => {
-		const listener = ({ button }: { button: string }) => {
+		const listener = ({ button, shift }: MouseEvent) => {
+			// Shift turns the wheel sideways, for a mouse without a sideways one.
+			const sideways = tab === 2 && (button === 'wheelLeft' || button === 'wheelRight' || (shift && (button === 'wheelUp' || button === 'wheelDown')));
+			if (sideways) return setLeft(left + (button === 'wheelLeft' || button === 'wheelUp' ? -1 : 1) * SIDEWAYS_COLUMNS);
 			if (button === 'wheelUp') scroll(-WHEEL_ROWS);
 			if (button === 'wheelDown') scroll(WHEEL_ROWS);
 		};
@@ -276,6 +293,8 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		if (input === '[' || input === 'K') return pickFile(file - 1);
 		if (tab !== 2) return;
 		if (['}', '{', 'n', 'N'].includes(input)) return void jumpHunk(input === '}' || input === 'n' ? 1 : -1);
+		if (input === 'H' || input === '<') return setLeft(left - SIDEWAYS_COLUMNS);
+		if (input === 'L' || input === '>') return setLeft(left + SIDEWAYS_COLUMNS);
 		if (input === '+' || input === '=' || input === '-') {
 			const next = stepContext(context, input === '-' ? -1 : 1);
 			if (next === context) return setMessage(input === '-' ? 'Least context' : 'Already the whole file');
@@ -289,6 +308,7 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 				setMatch(undefined);
 				setContexts(map => new Map(map).set(on, next));
 				setFileTops(map => new Map(map).set(on, 0));
+				setFileLefts(map => new Map(map).set(on, 0));
 			});
 		}
 	});
@@ -343,9 +363,11 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 				{current.lines.slice(top, top + height).map((line, i) => {
 					const row = top + i;
 					const hit = match && match.file === file && match.row === row;
+					// The line-number gutter stays put while the code scrolls sideways.
+					const gutter = lineGutter(current.plain[row]!);
 					return (
 						<Text key={row} wrap="truncate" inverse={hit}>
-							{hit ? current.plain[row] || ' ' : line || ' '}
+							{sliceRow(hit ? current.plain[row]! : line, left, columns, gutter) || ' '}
 						</Text>
 					);
 				})}
@@ -353,7 +375,8 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		);
 	}
 
-	const hints = ['j/k scroll', 'j/k file  ⏎ open', `j/k scroll  ]/[ file  ${query ? '}/{' : 'n/N'} hunk  +/- context`][tab];
+	const sideways = current && current.width > columns ? '  H/L sideways' : '';
+	const hints = ['j/k scroll', 'j/k file  ⏎ open', `j/k scroll${sideways}  ]/[ file  ${query ? '}/{' : 'n/N'} hunk  +/- context`][tab];
 	const searchHint = query ? 'n/N match  esc end search' : '/ search';
 	const actions = spec.keys.map(k => `${k.key} ${k.hint}`).join('  ');
 	// The file tab ends with the file's stat, which keeps its colours and its room.
@@ -373,7 +396,7 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		/>
 	);
 
-	const where = tab === 2 && files.length ? <Text dimColor>{`${contextLabel(context)} · `}</Text> : null;
+	const where = tab === 2 && files.length ? <Text dimColor>{`${left ? `col ${left + 1} · ` : ''}${contextLabel(context)} · `}</Text> : null;
 	const footer =
 		search !== null ? (
 			<Text>/{search}█</Text>
