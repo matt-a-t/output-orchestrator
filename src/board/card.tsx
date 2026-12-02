@@ -55,6 +55,10 @@ export const LIST_TOP = 3;
  * and one-digit counts), its Local outline and the space between columns. card.test.ts checks it.
  */
 export const MIN_COLUMN_WIDTH = 22;
+// The column the cursor is in is this many times as wide as the others, so its titles and what's next show further.
+export const FOCUS_WEIGHT = 2.5;
+// It's never narrower than this; the others make way, so on a narrow terminal one fewer column fits.
+export const FOCUS_MIN = 2 * MIN_COLUMN_WIDTH;
 // Each card is four lines (badges, title, what's next, context), or one in Done and Archived so more of them fit.
 export const CARD_HEIGHT = 4;
 // The blank line under each four-line card, so they don't run together.

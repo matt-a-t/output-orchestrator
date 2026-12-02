@@ -2,26 +2,52 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Box, renderToString } from 'ink';
 import { fakeBoard, fixture } from '../testHelpers.js';
-import { CARD_HEIGHT, LIST_TOP, MIN_COLUMN_WIDTH, rowLines } from './card.js';
-import { columnWindow, Columns, newColumnsLayout } from './columns.js';
+import { CARD_HEIGHT, FOCUS_MIN, LIST_TOP, MIN_COLUMN_WIDTH, rowLines } from './card.js';
+import { columnAt, columnLayout, Columns, newColumnsLayout } from './columns.js';
 
-test('columns share the width when they all fit at the narrowest', () => {
-	assert.deepEqual(columnWindow(6, 160, 3, 0), { first: 0, fits: 6, colWidth: 26 });
-	assert.deepEqual(columnWindow(6, 6 * MIN_COLUMN_WIDTH, 5, 0), { first: 0, fits: 6, colWidth: MIN_COLUMN_WIDTH });
+const sum = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
+
+test("the cursor's column is the wide one, and the widths fill the terminal", () => {
+	for (const width of [60, 100, 120, 133, 160, 200, 251]) {
+		for (let cursor = 0; cursor < 6; cursor++) {
+			const { first, widths } = columnLayout(6, width, cursor, 0);
+			const at = `${width} wide, cursor on ${cursor}`;
+			assert.equal(sum(widths), width, at);
+			assert.ok(widths.every(w => w >= MIN_COLUMN_WIDTH), `${at}: ${widths}`);
+			const focus = widths[cursor - first]!;
+			assert.ok(focus >= FOCUS_MIN, at);
+			assert.ok(widths.every((w, i) => i === cursor - first || w < focus), `${at}: ${widths}`);
+		}
+	}
+	// The others share what's left, the first of them taking any column of text over.
+	assert.deepEqual(columnLayout(6, 160, 2, 0), { first: 0, widths: [22, 22, 50, 22, 22, 22] });
+	assert.deepEqual(columnLayout(6, 200, 0, 0), { first: 0, widths: [67, 27, 27, 27, 26, 26] });
 });
 
-test("narrower, the columns shown slide just far enough to keep the cursor's in view", () => {
-	// 120 columns fit five of six at MIN_COLUMN_WIDTH (22), 24 each.
-	assert.deepEqual(columnWindow(6, 120, 0, 0), { first: 0, fits: 5, colWidth: 24 });
-	assert.equal(columnWindow(6, 120, 4, 0).first, 0);
-	assert.equal(columnWindow(6, 120, 5, 0).first, 1);
+test("narrower, one fewer fits, and the columns shown slide just far enough to keep the cursor's in view", () => {
+	// 120 fit four of six: 54 for the cursor's and 22 for each of the rest.
+	assert.deepEqual(columnLayout(6, 120, 0, 0), { first: 0, widths: [54, 22, 22, 22] });
+	assert.equal(columnLayout(6, 120, 3, 0).first, 0);
+	assert.deepEqual(columnLayout(6, 120, 4, 0), { first: 1, widths: [22, 22, 22, 54] });
+	assert.equal(columnLayout(6, 120, 5, 1).first, 2);
 	// Back left: they stay put until the cursor passes the first shown.
-	assert.equal(columnWindow(6, 120, 1, 1).first, 1);
-	assert.equal(columnWindow(6, 120, 0, 1).first, 0);
+	assert.equal(columnLayout(6, 120, 2, 2).first, 2);
+	assert.equal(columnLayout(6, 120, 1, 2).first, 1);
 	// Fewer columns after I or A hide one: never past the end.
-	assert.equal(columnWindow(5, 120, 4, 3).first, 0);
-	// However narrow, one is shown.
-	assert.deepEqual(columnWindow(6, 10, 2, 0), { first: 2, fits: 1, colWidth: 10 });
+	assert.equal(columnLayout(5, 120, 4, 3).first, 1);
+	// However narrow, one is shown, as wide as the terminal.
+	assert.deepEqual(columnLayout(6, 10, 2, 0), { first: 2, widths: [10] });
+	assert.deepEqual(columnLayout(6, FOCUS_MIN + MIN_COLUMN_WIDTH - 1, 2, 0), { first: 2, widths: [FOCUS_MIN + MIN_COLUMN_WIDTH - 1] });
+});
+
+test('a click finds its column by the widths', () => {
+	const widths = [22, 54, 22];
+	assert.equal(columnAt(widths, 0), 0);
+	assert.equal(columnAt(widths, 21), 0);
+	assert.equal(columnAt(widths, 22), 1);
+	assert.equal(columnAt(widths, 75), 1);
+	assert.equal(columnAt(widths, 76), 2);
+	assert.equal(columnAt(widths, 98), undefined);
 });
 
 test("a column that scrolls keeps its header and every shown card's lines, whatever height it gets", () => {
@@ -62,5 +88,44 @@ test("a column that scrolls keeps its header and every shown card's lines, whate
 			assert.doesNotMatch(lines[top + CARD_HEIGHT] ?? '', /\w/, `the gap under card ${n} at ${cardArea}`);
 		}
 		assert.doesNotMatch(out, new RegExp(`#${shown + 1}\\b`));
+	}
+});
+
+test("a title cut short in another column shows in full in the cursor's", () => {
+	const title = 'a title cut short in a narrow column';
+	const { state } = fixture([
+		{ title, column: 'planned' },
+		{ title, column: 'active' },
+	]);
+	const board = fakeBoard(state);
+	const render = (col: number) =>
+		renderToString(
+			<Box flexDirection="column" height={20}>
+				<Columns
+					board={board}
+					shown={['planned', 'active']}
+					columns={[[state.threads[0]!], [state.threads[1]!]]}
+					cursor={{ col, row: 0 }}
+					setCursor={() => {}}
+					active={false}
+					unreviewed={new Set()}
+					merge={{}}
+					jobs={new Map()}
+					layout={{ current: newColumnsLayout() }}
+				/>
+			</Box>,
+			// useWindowSize gives 80 columns outside a terminal.
+			{ columns: 80 },
+		);
+	// Two columns in 80: 57 for the cursor's and 23 for the other.
+	const [wide, narrow] = columnLayout(2, 80, 0, 0).widths;
+	assert.deepEqual([wide, narrow], [57, 23]);
+	for (const col of [0, 1]) {
+		const line = render(col).split('\n').find(l => l.includes('a title cut'))!;
+		const at = line.indexOf(title);
+		assert.notEqual(at, -1, `the full title with the cursor on ${col}: ${line}`);
+		assert.equal(line.indexOf(title, at + 1), -1, `only once with the cursor on ${col}: ${line}`);
+		// Past the first column's width when that's the narrow one.
+		assert.equal(at >= (col === 0 ? wide! : narrow!), col === 1, `in the cursor's column (${col}): ${line}`);
 	}
 });
