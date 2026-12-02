@@ -122,14 +122,19 @@ export function nextRow(rows: number[], top: number, dir: 1 | -1): number | unde
 	return dir === 1 ? rows.find(row => row > top) : rows.findLast(row => row < top);
 }
 
-/** Where a search matched: the file's index and the row in its delta output. */
-export type Match = { file: number; row: number };
+/** Where a search matched: the file's index, the row in its delta output and the column its first match on that row starts at. */
+export type Match = { file: number; row: number; column: number };
 
 /** Every row of every file (as plain lines) containing `query`, ignoring case, in order. */
 export function findMatches(files: string[][], query: string): Match[] {
 	const needle = query.toLowerCase();
 	if (!needle) return [];
-	return files.flatMap((lines, file) => lines.flatMap((line, row) => (line.toLowerCase().includes(needle) ? [{ file, row }] : [])));
+	return files.flatMap((lines, file) =>
+		lines.flatMap((line, row) => {
+			const at = line.toLowerCase().indexOf(needle);
+			return at === -1 ? [] : [{ file, row, column: stringWidth(line.slice(0, at)) }];
+		}),
+	);
 }
 
 /** The match after (dir 1) or before (dir -1) row `row` of file `file`, wrapping around; undefined if there are none. */
@@ -167,6 +172,20 @@ const GUTTER = /^[ \d]*⋮[ \d]*│/;
 export function lineGutter(plain: string): number {
 	const gutter = GUTTER.exec(plain)?.[0];
 	return gutter ? stringWidth(gutter) : 0;
+}
+
+// Columns kept in view before a match scrolled to sideways.
+const MATCH_LEAD = 8;
+
+/**
+ * The sideways scroll that shows a match `width` columns wide at `column` of a line with a `gutter`-wide gutter, in a
+ * window `columns` wide: `left` if it's already in view, else one leaving a few columns before it.
+ */
+export function leftForMatch(column: number, width: number, gutter: number, left: number, columns: number): number {
+	const start = column - gutter;
+	// A match in the gutter (a line number) is always in view.
+	if (start < 0 || (start >= left && start + width <= left + columns - gutter)) return left;
+	return Math.max(0, start - MATCH_LEAD);
 }
 
 /** The furthest a file whose widest line is `width` columns can scroll sideways in a window `columns` wide. */

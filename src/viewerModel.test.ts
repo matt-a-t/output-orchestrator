@@ -8,6 +8,7 @@ import {
 	findMatches,
 	fitTabs,
 	hunkRows,
+	leftForMatch,
 	lineGutter,
 	linesWidth,
 	maxLeft,
@@ -94,12 +95,17 @@ test("finds delta's hunk labels under its colours", () => {
 
 test('searches every file, moving between matches and wrapping around', () => {
 	const matches = findMatches([['Hello there', 'nothing'], [], ['say hello', 'HELLO']], 'hello');
-	assert.deepEqual(matches, [{ file: 0, row: 0 }, { file: 2, row: 0 }, { file: 2, row: 1 }]);
-	assert.deepEqual(nextMatch(matches, 0, 0, 1), { file: 2, row: 0 });
-	assert.deepEqual(nextMatch(matches, 1, 5, 1), { file: 2, row: 0 });
-	assert.deepEqual(nextMatch(matches, 2, 1, 1), { file: 0, row: 0 });
-	assert.deepEqual(nextMatch(matches, 0, 0, -1), { file: 2, row: 1 });
-	assert.deepEqual(nextMatch(matches, 2, 0, -1), { file: 0, row: 0 });
+	assert.deepEqual(matches, [
+		{ file: 0, row: 0, column: 0 },
+		{ file: 2, row: 0, column: 4 },
+		{ file: 2, row: 1, column: 0 },
+	]);
+	assert.deepEqual(nextMatch(matches, 0, 0, 1), matches[1]);
+	assert.deepEqual(nextMatch(matches, 1, 5, 1), matches[1]);
+	assert.deepEqual(nextMatch(matches, 2, 1, 1), matches[0]);
+	assert.deepEqual(nextMatch(matches, 0, 0, -1), matches[2]);
+	assert.deepEqual(nextMatch(matches, 2, 0, -1), matches[0]);
+	assert.deepEqual(findMatches([['日本 hello']], 'hello'), [{ file: 0, row: 0, column: 5 }]);
 	assert.equal(nextMatch([], 0, 0, 1), undefined);
 	assert.deepEqual(findMatches([['a']], ''), []);
 });
@@ -169,4 +175,14 @@ test('sliceRow keeps an OSC 8 link in the gutter', () => {
 	const sliced = sliceRow(`  1 ⋮${link('  1 ')}│abcdef`, 2, 13, 10);
 	assert.ok(sliced.includes(link('  1 ')), JSON.stringify(sliced));
 	assert.equal(plainLines([sliced])[0], '  1 ⋮  1 │cde');
+});
+
+test('leftForMatch leaves a match in view alone and scrolls to one that isn\'t, past the gutter', () => {
+	// A 10-column gutter in an 80-column window shows 70 columns of code.
+	assert.equal(leftForMatch(20, 5, 10, 0, 80), 0);
+	assert.equal(leftForMatch(200, 5, 10, 0, 80), 182);
+	assert.equal(leftForMatch(78, 5, 10, 0, 80), 60);
+	assert.equal(leftForMatch(15, 5, 10, 100, 80), 0);
+	assert.equal(leftForMatch(120, 5, 0, 100, 80), 100);
+	assert.equal(leftForMatch(3, 1, 10, 100, 80), 100);
 });

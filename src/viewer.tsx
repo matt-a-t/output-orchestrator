@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useEffect, useRef, useState } from 'react';
 import { execa } from 'execa';
+import stringWidth from 'string-width';
 import { Box, measureElement, render, Text, useApp, useInput, useWindowSize, type DOMElement, type Key } from 'ink';
 import { errorMessage } from './errors.js';
 import { mouse, mouseStdin, reportMouse, type MouseEvent } from './mouse.js';
@@ -20,6 +21,7 @@ import {
 	findMatches,
 	fitTabs,
 	hunkRows,
+	leftForMatch,
 	lineGutter,
 	linesWidth,
 	maxLeft,
@@ -184,11 +186,16 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		else if (row >= tops[1]! + height) setTop(row - height + 1, 1);
 	};
 
-	const goToMatch = (m: Match, rows: number) => {
+	// Sideways too, when the match is off screen, which keeps what's already there (the line numbers) in place.
+	const goToMatch = (m: Match, there: Rendered | undefined, text = query) => {
 		setMatch(m);
 		setTab(2);
 		pickFile(m.file);
-		setTop(m.row - LEAD, 2, m.file, rows);
+		setTop(m.row - LEAD, 2, m.file, there?.lines.length ?? Infinity);
+		if (!there) return;
+		const gutter = lineGutter(there.plain[m.row]!);
+		const from = Math.min(fileLefts.get(m.file) ?? 0, maxLeft(there.width, columns));
+		setLeft(leftForMatch(m.column, stringWidth(text), gutter, from, columns), m.file, there.width);
 	};
 
 	const runSearch = async (text: string, dir: 1 | -1, from?: Match) => {
@@ -201,12 +208,12 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 		const next = nextMatch(found, at.file, at.row, dir);
 		if (!next) return setMessage(`Not found: ${text}`);
 		setMessage(`${found.indexOf(next) + 1}/${found.length} ${text}`);
-		goToMatch(next, all[next.file]!.lines.length);
+		goToMatch(next, all[next.file], text);
 	};
 
 	// The next / previous hunk, going on into the next / previous file past the last / first.
 	// From the hunk last jumped to while it's still on screen, since near the end the scroll can't put it at the top.
-	const lastHunk = useRef<Match | undefined>(undefined);
+	const lastHunk = useRef<{ file: number; row: number } | undefined>(undefined);
 	const jumpHunk = async (dir: 1 | -1) => {
 		const here = await renderFile(file);
 		const last = lastHunk.current;
@@ -286,7 +293,7 @@ function Viewer({ spec, files, place, onExit }: { spec: ViewSpec; files: FilePat
 			const next = match ? nextMatch(matches, match.file, match.row, dir) : nextMatch(matches, file, top + LEAD - 1, dir);
 			if (!next) return setMessage(`Not found: ${query}`);
 			setMessage(`${matches.indexOf(next) + 1}/${matches.length} ${query}`);
-			return goToMatch(next, rendered.get(cacheKey(next.file))?.lines.length ?? Infinity);
+			return goToMatch(next, rendered.get(cacheKey(next.file)));
 		}
 		if (!files.length) return;
 		if (input === ']' || input === 'J') return pickFile(file + 1);
