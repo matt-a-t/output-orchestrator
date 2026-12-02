@@ -163,7 +163,8 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 				const linesOf = (from: number, to: number) => threads.slice(from, to).reduce((n, t) => n + cardLines(t), 0);
 				return (
 					<Box key={column} flexDirection="column" width={colWidth}>
-						<Box paddingRight={1}>
+						{/* The header and rule never give up lines to the cards; should the cards ever overrun, the bottom one is clipped. */}
+						<Box paddingRight={1} flexShrink={0}>
 							<Text bold color={c === cursor.col ? 'white' : 'gray'}>
 								{/* Arrows on the outer columns say there are more beyond them (h/l go there). */}
 								{i === 0 && firstColumn > 0 ? '‹ ' : ''}
@@ -171,9 +172,11 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 								{i === onScreen.length - 1 && c < shown.length - 1 ? ' ›' : ''}
 							</Text>
 						</Box>
-						<Text dimColor>{'─'.repeat(colWidth - 1)}</Text>
-						<Box>
-							<Box flexDirection="column" width={colWidth - 1}>
+						<Box flexShrink={0}>
+							<Text dimColor>{'─'.repeat(colWidth - 1)}</Text>
+						</Box>
+						<Box overflow="hidden">
+							<Box flexDirection="column" flexShrink={0} width={colWidth - 1}>
 								{threads.slice(start, end).map((t, i) => (
 									<Card
 										key={t.id}
@@ -192,6 +195,7 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 										ports={portsText(knownPorts.get(containerName(t)))}
 										{...contextProps(t, now)}
 										age={cardHeight(t.column) > 1 ? staleAge(t.updatedAt, now) : undefined}
+										last={start + i === end - 1}
 									/>
 								))}
 							</Box>

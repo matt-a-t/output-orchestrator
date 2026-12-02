@@ -56,7 +56,7 @@ export const LIST_TOP = 3;
  */
 export const MIN_COLUMN_WIDTH = 22;
 // Each card is four lines (badges, title, what's next, context), or one in Done and Archived so more of them fit.
-const CARD_HEIGHT = 4;
+export const CARD_HEIGHT = 4;
 // The blank line under each four-line card, so they don't run together.
 export const CARD_GAP = 1;
 const oneLiner = (column: Column) => column === 'done' || column === 'archived';
@@ -95,6 +95,8 @@ type Props = {
 	compacted: boolean;
 	// How long since it last changed, once it's been a day (staleAge).
 	age: string | undefined;
+	// Whether it's the last card shown in its column, which has no gap under it (visibleSlice doesn't count one).
+	last?: boolean;
 };
 
 /** A thread's four lines on the board and the gap under them (one line in Done), outlined in yellow while it's in Local. */
@@ -195,7 +197,7 @@ const readyToMove = (t: Thread) =>
 	(t.column === 'active' && preMergeDone(t.todos)) || (t.column === 'followup' && !followUps(t.todos).length && todosDone(t.todos));
 
 function CardLines(props: Props) {
-	const { thread: t, selected, project, merge, blockers, job, tokens, warmFor, compacted, age } = props;
+	const { thread: t, selected, project, merge, blockers, job, tokens, warmFor, compacted, age, last } = props;
 	const oneLine = cardHeight(t.column) === 1;
 	const color = t.color ?? project?.color;
 	// A blocked thread's title is dimmed, so the threads that can go on stand out.
@@ -207,8 +209,8 @@ function CardLines(props: Props) {
 		</>
 	);
 	return (
-		// The gap is a margin, so it's outside the Local outline.
-		<Box flexDirection="column" marginBottom={oneLine ? 0 : CARD_GAP} {...(t.local ? { borderStyle: 'round', borderColor: 'yellow' } : {})}>
+		// The gap is a margin, so it's outside the Local outline. Never squeezed: a column that's too tall clips instead.
+		<Box flexDirection="column" flexShrink={0} marginBottom={oneLine || last ? 0 : CARD_GAP} {...(t.local ? { borderStyle: 'round', borderColor: 'yellow' } : {})}>
 			{/* Never truncated: MIN_COLUMN_WIDTH leaves room for every mark a card in its column can have. */}
 			<Text wrap="truncate" inverse={selected}>
 				{headMarks(props).map((m, i) => (
