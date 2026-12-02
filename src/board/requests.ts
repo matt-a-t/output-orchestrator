@@ -1,6 +1,5 @@
-import { unwatchFile, watchFile } from 'node:fs';
 import { errorMessage, resultMessage } from '../errors.js';
-import { RequestReader, requestsFile, respond, type Request, type Response } from '../requests.js';
+import { RequestReader, respond, type Request, type Response } from '../requests.js';
 import { draftPr, withTicket } from '../prHost.js';
 import { applyRequest, forwardsPorts, moveProblem } from '../threads.js';
 import type { BoardCore } from '../core/core.js';
@@ -95,6 +94,7 @@ export function startRequests(core: BoardCore): () => void {
 		}
 	};
 	poll();
-	watchFile(requestsFile(core.dir), { interval: 500 }, poll);
-	return () => unwatchFile(requestsFile(core.dir), poll);
+	// A timer, not watchFile: watchFile takes its first stat later, so a request written in between was never seen.
+	const timer = setInterval(poll, 500);
+	return () => clearInterval(timer);
 }
