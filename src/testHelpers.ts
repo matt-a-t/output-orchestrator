@@ -91,7 +91,6 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		shown: () => current.threads,
 		shownColumns: () => COLUMNS,
 		showAtEnd: () => {},
-		openDetails: () => {},
 	};
 	return { ...boardOn({ ...data, ...overrides }, { ...ui, ...overrides }), ...overrides, messages, merge: () => merge };
 }
@@ -111,7 +110,7 @@ export function fakeClientBoard(
 		sent.push(request);
 		return { id: '', ...reply };
 	};
-	return { ...board, command: answer, request: answer, ...overrides, messages: board.messages, sent };
+	return { ...board, openDetails: () => {}, command: answer, request: answer, ...overrides, messages: board.messages, sent };
 }
 
 /** Run git in `cwd`, with an identity so commits work anywhere. */

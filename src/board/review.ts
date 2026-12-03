@@ -2,7 +2,7 @@
 
 import type { CommitForm } from '../popupForms.js';
 import { errorMessage, stillWorking } from '../errors.js';
-import { commit, currentRef, forcePushBranch, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
+import { commit, currentRef, forcePushBranch, hasStaged, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
 import { USER_SENDER, type Thread } from '../state.js';
 import { approvedPrompt } from '../threadCommand.js';
 import { applyRequest, approvedTodo, conflictPrompt, merged, setTodoStatus, withDrafts } from '../threads.js';
@@ -14,16 +14,13 @@ import { inWorktree } from './worktree.js';
 
 /**
  * Approve the step with its message already written (by a client, in its own commit form, after stageStep):
- * commit everything, then tell claude as approveStep does.
+ * commit what stageStep staged, the changes that were reviewed (not any claude made since), tick off its
+ * checkpoint and tell claude to move on.
  */
 export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm) {
 	const waiting = await atPrompt(board, thread);
-	if (!(await stageAll(cwd))) return board.setMessage('Nothing to commit');
+	if (!(await hasStaged(cwd))) return board.setMessage('Nothing to commit');
 	await commit(cwd, `${form.message}\n`);
-	await committedStep(board, cwd, thread, waiting, form);
-}
-
-async function committedStep(board: Board, cwd: string, thread: Thread, waiting: boolean, form: CommitForm) {
 	const done = await finishStep(board, thread, waiting, form.message, form.notes);
 	board.setMessage(`Committed step on ${thread.branch ?? cwd}${done}${form.notes ? ' (with your comments)' : ''}`);
 }

@@ -4,12 +4,10 @@
 import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import type { Snapshot } from '../core/core.js';
+import { CLOSED_BEFORE_ANSWERING, noAnswerWithin } from '../requests.js';
 import { DATA_DIR } from '../state.js';
 import type { Command, CommandContext, Needs } from './commands.js';
-import { applyPatch, fromWire, onMessages, send, socketFile, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
-
-/** How a command is going: its busy line (null once it's done) or a message. */
-export type Progress = { busy?: string | null; message?: string };
+import { applyPatch, fromWire, onMessages, send, socketFile, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
 
 export class ServerConnection {
 	/** The server's build and pid, from its hello. */
@@ -26,7 +24,7 @@ export class ServerConnection {
 		const closed = () => {
 			if (this.#closed) return;
 			this.#closed = true;
-			for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: 'The board closed before answering' });
+			for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: CLOSED_BEFORE_ANSWERING });
 			this.#waiting.clear();
 			for (const listener of this.#closeListeners) listener();
 		};
@@ -47,15 +45,14 @@ export class ServerConnection {
 		{ timeoutMs = 30_000, context, onProgress }: { timeoutMs?: number | null; context?: CommandContext; onProgress?: (update: Progress) => void } = {},
 	): Promise<Reply> {
 		const id = randomUUID();
-		if (this.#closed) return Promise.resolve({ id, ok: false, message: 'The board closed before answering' });
+		if (this.#closed) return Promise.resolve({ id, ok: false, message: CLOSED_BEFORE_ANSWERING });
 		return new Promise(resolve => {
 			const timer =
 				timeoutMs === null
 					? undefined
 					: setTimeout(() => {
 							this.#waiting.delete(id);
-							// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
-							resolve({ id, ok: false, message: `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one` });
+							resolve({ id, ok: false, message: noAnswerWithin(timeoutMs) });
 						}, timeoutMs);
 			this.#waiting.set(id, {
 				resolve: reply => {

@@ -1,7 +1,6 @@
 import type { BoardCore } from '../core/core.js';
 import { errorMessage } from '../errors.js';
 import type { Column, Thread } from '../state.js';
-import type { DetailTab } from './details.js';
 import { jobProblem } from './jobs.js';
 
 /** How a move went, for the message line or an `oo thread` response. */
@@ -22,8 +21,6 @@ export type BoardUi = {
 	shownColumns: () => readonly Column[];
 	/** Put the cursor where a thread just added to the bottom of `column` lands. */
 	showAtEnd: (column: Column) => void;
-	/** Open the thread's details (e, t, z) on `tab`. */
-	openDetails: (thread: Thread, tab: DetailTab) => void;
 };
 
 /** What the board's actions need from the core (see BoardCore, which documents each). */

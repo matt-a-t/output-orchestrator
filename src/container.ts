@@ -311,8 +311,11 @@ async function inUse(name: string): Promise<boolean> {
 export const knownPorts = new (class extends Map<string, Map<number, number>> {
 	readonly listeners = new Set<() => void>();
 	override set(name: string, ports: Map<number, number>) {
+		const before = this.get(name);
 		super.set(name, ports);
-		for (const listener of this.listeners ?? []) listener();
+		// ensureContainer sets them on every open, wake and run: only a real change is news to the core's clients.
+		const same = before?.size === ports.size && [...ports].every(([port, host]) => before.get(port) === host);
+		if (!same) for (const listener of this.listeners ?? []) listener();
 		return this;
 	}
 	override delete(name: string) {

@@ -39,8 +39,6 @@ const isText = (f: Field): f is TextField => (TEXT_FIELDS as readonly Field[]).i
 const COLOR_CHOICES = [undefined, ...COLORS];
 const LABEL_WIDTH = 13;
 
-type Draft = ThreadFields;
-const draftOf = fieldsOf;
 
 type Props = {
 	board: ClientBoard;
@@ -58,16 +56,16 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 	const { columns: width } = useWindowSize();
 	// The Overview's fields you've changed and not saved; the rest show the thread as it is now, so saving
 	// doesn't put back what claude changed meanwhile. null when there are none.
-	const [changes, setChanges] = useState<Partial<Draft> | null>(null);
-	const live = draftOf(thread);
-	const draft: Draft = { ...live, ...changes };
+	const [changes, setChanges] = useState<Partial<ThreadFields> | null>(null);
+	const live = fieldsOf(thread);
+	const draft: ThreadFields = { ...live, ...changes };
 	const [field, setField] = useState(0);
 	// The focused text field is being edited (see fieldKey).
 	const [edit, setEdit] = useState<Edit>(null);
 	const [message, setMessage] = useState('');
 	// Looking up the ticket, renaming the branch or editing the plan.
 	const [working, setWorking] = useState<string | null>(null);
-	const setDraft = (next: Draft) => {
+	const setDraft = (next: ThreadFields) => {
 		const changed = FIELDS.filter(f => next[f] !== live[f]);
 		setChanges(changed.length ? Object.fromEntries(changed.map(f => [f, next[f]])) : null);
 	};
@@ -233,7 +231,7 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 }
 
 /** The editable fields, then what the thread's up to: where it is, its claude, ticket, PR and what it waits on. */
-function Overview({ board, state, thread: t, draft, field, edit, merge }: { board: ClientBoard; state: State; thread: Thread; draft: Draft; field: number; edit: Edit; merge: PrStatus | undefined }) {
+function Overview({ board, state, thread: t, draft, field, edit, merge }: { board: ClientBoard; state: State; thread: Thread; draft: ThreadFields; field: number; edit: Edit; merge: PrStatus | undefined }) {
 	const project = state.projects.find(p => p.name === draft.project);
 	const value = (name: Field, focused: boolean) => {
 		const choice = (text: string, color?: string) => <Text color={color}>{focused ? `‹ ${text} ›` : text}</Text>;

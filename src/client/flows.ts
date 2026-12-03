@@ -3,7 +3,7 @@
 
 import { quizMessage } from '../board/pr.js';
 import { EDITOR, parsePr, prText } from '../editor.js';
-import { resultMessage, unknownProject } from '../errors.js';
+import { resultMessage } from '../errors.js';
 import { COMMIT_FORM, type CommitForm } from '../popupForms.js';
 import { draftPr, openPrInBrowser, withTicket } from '../prHost.js';
 import { popQuiz, type QuizOutcome, type QuizRecord } from '../quiz.js';
@@ -11,30 +11,20 @@ import { reviewDiff, showDiff, showPr, writeCommit } from '../review.js';
 import type { PrPrepared } from '../server/commands.js';
 import { openShellTab } from '../shell.js';
 import type { Thread } from '../state.js';
-import { approvedTodo, noRepo, threadDir } from '../threads.js';
+import { approvedTodo } from '../threads.js';
+import { inWorktree } from '../board/worktree.js';
 import { CLOSED, progressPopup, type ProgressPopup } from '../tmux.js';
 import type { ClientBoard } from './board.js';
 
 /** The thread as the board has it now, for a draft saved after the key's copy was taken. */
 const latest = (board: ClientBoard, thread: Thread) => board.state().threads.find(t => t.id === thread.id) ?? thread;
 
-/** Run fn in the thread's worktree (or an imported thread's directory), if it has one; `git` if fn needs the thread's branch. */
-export const inThreadDir = (board: ClientBoard, thread: Thread, fn: (cwd: string) => Promise<void>, { git = false, label }: { git?: boolean; label?: string } = {}) =>
-	board.run(async () => {
-		const reason = git && noRepo(board.state(), thread);
-		if (reason) return board.setMessage(`⚠ ${reason} — it has no branch of its own for git to work on`);
-		const dir = threadDir(board.state(), thread);
-		if (dir) return fn(dir);
-		if (thread.local) return board.setMessage(`✗ ${unknownProject(thread.project)}`);
-		board.setMessage(`#${thread.id} has no worktree — open it or move it out of Planned`);
-	}, label);
-
 /**
  * d / D: the step's (uncommitted) or whole thread's diff, approving the step from it if asked. A step with no
  * changes but a checkpoint to tick off can be approved without them.
  */
 export const diffThread = (board: ClientBoard, thread: Thread, kind: 'step' | 'thread') =>
-	inThreadDir(
+	inWorktree(
 		board,
 		thread,
 		async cwd => {
@@ -72,7 +62,7 @@ async function approveStep(board: ClientBoard, cwd: string, thread: Thread) {
 
 /** c: comment on the diff in vim and send the comments to the thread's claude, waking it if it's closed. */
 export const commentOnDiff = (board: ClientBoard, thread: Thread) =>
-	inThreadDir(
+	inWorktree(
 		board,
 		thread,
 		async cwd => {
@@ -88,7 +78,7 @@ export const commentOnDiff = (board: ClientBoard, thread: Thread) =>
 export function viewThreadPr(board: ClientBoard, thread: Thread) {
 	const { pr } = thread;
 	if (!pr) return board.setMessage(`#${thread.id} has no PR`);
-	return inThreadDir(
+	return inWorktree(
 		board,
 		thread,
 		async cwd => {
@@ -113,7 +103,7 @@ export function browsePr(board: ClientBoard, thread: Thread) {
 }
 
 /** M-s: a shell on the thread's worktree in a new terminal tab (see openShellTab). */
-export const openShell = (board: ClientBoard, thread: Thread) => inThreadDir(board, thread, async () => board.setMessage(await openShellTab(thread)));
+export const openShell = (board: ClientBoard, thread: Thread) => inWorktree(board, thread, async () => board.setMessage(await openShellTab(thread)));
 
 /**
  * Moving into PR: once the server says the PR can open, a pop quiz on the changes (which has to be passed, or
@@ -131,10 +121,10 @@ export const openPr = (board: ClientBoard, thread: Thread) =>
 			if (written.record) await board.command({ op: 'quiz', thread: thread.id, record: written.record });
 			return board.setMessage(quizMessage('Cancelled', written.quiz));
 		}
-		await finishPr(board, thread, { ...written.draft, quiz: written.record }, written.quiz);
+		await finishPr(board, thread, { ...written.draft, quiz: written.record, asWritten: true }, written.quiz);
 	}, 'opening PR');
 
-async function finishPr(board: ClientBoard, thread: Thread, pr: { title?: string; body?: string; quiz?: QuizRecord }, quiz: QuizOutcome | null) {
+async function finishPr(board: ClientBoard, thread: Thread, pr: { title?: string; body?: string; quiz?: QuizRecord; asWritten?: boolean }, quiz: QuizOutcome | null) {
 	board.setBusy('pushing and opening the PR');
 	const reply = await board.request({ op: 'pr', thread: thread.id, ...pr });
 	if (reply.ok) board.showAtEnd('pr');

@@ -33,14 +33,16 @@ export type ClientMessage =
 	// `context`: what the client shows and its answers so far, for a command (see CommandContext).
 	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext };
 
+/** How a command is going, before its reply: its busy line (null once it's done) or a message. */
+export type Progress = { busy?: string | null; message?: string };
+
 export type ServerMessage =
 	// First, on connecting: which build the server runs (see buildId), so a client can tell it's out of date.
 	| { type: 'hello'; build: string; pid: number }
 	| { type: 'snapshot'; snapshot: WireSnapshot }
 	| { type: 'patch'; patch: SnapshotPatch }
 	| { type: 'say'; message: string }
-	// How a command is going, before its reply: its busy line (null when it's done) or a message.
-	| { type: 'progress'; id: string; busy?: string | null; message?: string }
+	| ({ type: 'progress'; id: string } & Progress)
 	| { type: 'reply'; id: string; response: Reply };
 
 /** The snapshot as JSON carries it: its Sets and Maps as arrays. */

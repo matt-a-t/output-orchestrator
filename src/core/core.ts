@@ -94,7 +94,6 @@ export class BoardCore {
 		shown: () => [],
 		shownColumns: () => COLUMNS,
 		showAtEnd: () => {},
-		openDetails: () => {},
 	};
 	/** The board the core's loops act on. */
 	readonly board: Board;

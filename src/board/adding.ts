@@ -58,7 +58,10 @@ function createThread(board: Board, project: string, fields: NewFields) {
 }
 
 /** N: add a claude chat from outside the board as a Planned thread, unless it's already one. */
-export function importThread(board: Board, project: string, outside: Pick<OutsideThread, 'id' | 'transcriptPath' | 'cwd' | 'title' | 'firstPrompt'>) {
+/** What importing a thread needs of the claude thread it's made from. */
+export type ImportedThread = Pick<OutsideThread, 'id' | 'transcriptPath' | 'cwd' | 'title' | 'firstPrompt'>;
+
+export function importThread(board: Board, project: string, outside: ImportedThread) {
 	const linked = board.state().threads.find(t => t.sessionId === outside.id);
 	if (linked) return board.setMessage(`That thread is already imported as #${linked.id}`);
 	const { thread } = addThread(board.state(), {

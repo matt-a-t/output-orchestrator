@@ -23,7 +23,8 @@ export type Request =
 	| { id: string; op: 'local'; thread: string; local: boolean | 'toggle' }
 	// Board-only too (it pushes, opens the PR and runs hooks); without a body, claude drafts the PR, and the title too unless given.
 	// `quiz`: the pop quiz a client took before writing the description, kept on the thread for z (see popQuiz).
-	| { id: string; op: 'pr'; thread: string; title?: string; body?: string; quiz?: QuizRecord }
+	// `asWritten`: the title and body are final, the ticket's prefix and link already in them or taken out by hand.
+	| { id: string; op: 'pr'; thread: string; title?: string; body?: string; quiz?: QuizRecord; asWritten?: boolean }
 	| { id: string; op: 'plan'; thread: string; plan: string }
 	// Set or replace the thread's ticket, or with null clear it; the branch follows it while that's safe (see renameBranch).
 	| { id: string; op: 'ticket'; thread: string; ticket: TicketRequest | null }
@@ -168,8 +169,14 @@ export async function sendRequest(
 	return sendRequestFile(request, { dir, timeoutMs, pollMs });
 }
 
+/** What a request gets when the board stops before answering it. */
+export const CLOSED_BEFORE_ANSWERING = 'The board closed before answering';
+/** What a request gets when the board takes longer than `timeoutMs` to answer it. */
+// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
+export const noAnswerWithin = (timeoutMs: number) => `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one`;
+
 /** sendRequest through requests.jsonl, for a board whose socket can't be reached. */
-export async function sendRequestFile(
+async function sendRequestFile(
 	request: DistributiveOmit<Request, 'id'>,
 	{ dir = DATA_DIR, timeoutMs = 30_000, pollMs = 100 } = {},
 ): Promise<Response> {
@@ -182,9 +189,8 @@ export async function sendRequestFile(
 	while (Date.now() < deadline) {
 		const response = reader.read().find(r => r.id === id);
 		if (response) return response;
-		if (!boardRunning(dir)) return { id, ok: false, message: 'The board closed before answering' };
+		if (!boardRunning(dir)) return { id, ok: false, message: CLOSED_BEFORE_ANSWERING };
 		await sleep(pollMs);
 	}
-	// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
-	return { id, ok: false, message: `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one` };
+	return { id, ok: false, message: noAnswerWithin(timeoutMs) };
 }

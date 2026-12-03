@@ -5,10 +5,9 @@
 // sends what they gave, e.g. `approve` with the commit message written.
 
 import type { BoardCore } from '../core/core.js';
-import { importThread, submitNewThread } from '../board/adding.js';
+import { importThread, submitNewThread, type ImportedThread } from '../board/adding.js';
 import { boardOn, onThread, type Board, type BoardUi } from '../board/board.js';
 import { openThread, wake, wakeStalled } from '../board/claude.js';
-import type { DetailTab } from '../board/details.js';
 import { saveThreadFields, type ThreadFields } from '../board/edit.js';
 import { toggleLocal } from '../board/local.js';
 import { archiveThread, finishThread, moveColumn, swapThreads } from '../board/moves.js';
@@ -20,9 +19,9 @@ import { inWorktree } from '../board/worktree.js';
 import { errorMessage } from '../errors.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
-import type { OutsideThread } from '../transcripts.js';
 import type { QuizRecord } from '../quiz.js';
 import { forwardedMoveProblem, moveProblem } from '../threads.js';
+import type { Progress } from './protocol.js';
 
 export type Command =
 	// The keys on a thread: ⏎, w, H/L (moving into PR is the client's, with prPrepare and `oo thread`'s pr), F, x, o, u.
@@ -88,8 +87,6 @@ void allOps;
 
 export const isCommand = (request: { op: string }): request is Command => (COMMAND_OPS as readonly string[]).includes(request.op);
 
-/** An outside claude chat to import, as the client listed it. */
-export type ImportedThread = Pick<OutsideThread, 'id' | 'transcriptPath' | 'cwd' | 'title' | 'firstPrompt'>;
 
 /** prPrepare's data: where the PR is opened from, and what to describe it against (none if it has a PR already). */
 export type PrPrepared = { cwd: string; branch: string; against?: string; existing?: number };
@@ -107,8 +104,8 @@ export type CommandContext = {
 /** A question the command stopped at: ask it, and send the command again with its answer. `no`: n does something too. */
 export type Needs = { question: string; no: boolean };
 
-/** Where the client should look once the command is done: the end of a column, or a thread's details. */
-export type Show = { column: Column } | { details: string; tab: DetailTab };
+/** Where the client should look once the command is done: the end of a column. */
+export type Show = { column: Column };
 
 export type CommandReply = { ok: boolean; message: string; needs?: Needs; show?: Show; data?: unknown };
 
@@ -117,7 +114,7 @@ export async function performCommand(
 	core: BoardCore,
 	command: Command,
 	context: CommandContext,
-	progress: (update: { busy?: string | null; message?: string }) => void,
+	progress: (update: Progress) => void,
 ): Promise<CommandReply> {
 	let done = false;
 	let message = '';
@@ -152,7 +149,6 @@ export async function performCommand(
 		},
 		shownColumns: () => context.columns ?? COLUMNS,
 		showAtEnd: column => void (show = { column }),
-		openDetails: (thread, tab) => void (show = { details: thread.id, tab }),
 	};
 	const base = boardOn(core, ui);
 	const board: Board = {
@@ -199,16 +195,8 @@ async function perform(board: Board, command: Command): Promise<unknown> {
 		case 'wake':
 			return onKey(board, command.thread, wake);
 		case 'moveColumn':
-			return onKey(
-				board,
-				command.thread,
-				(board, thread) => {
-					const index = (COLUMNS as readonly Column[]).indexOf(thread.column);
-					if (index !== -1 && COLUMNS[index + command.delta] === 'pr') return board.setMessage("✗ Moving into PR is the client's: prPrepare, then pr");
-					return moveColumn(board, thread, command.delta);
-				},
-				{ hidden: true },
-			);
+			// Into PR is refused (moveThread): the client opens the PR with prPrepare, then pr.
+			return onKey(board, command.thread, (board, thread) => moveColumn(board, thread, command.delta), { hidden: true });
 		case 'finish':
 			return onKey(board, command.thread, finishThread);
 		case 'archive':

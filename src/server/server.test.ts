@@ -228,7 +228,7 @@ test('the details screen saves only what changed, over what the thread has now',
 	assert.deepEqual([empty.ok, empty.message], [false, '✗ Title is empty']);
 });
 
-test('approving a step: staged for the client to write its message from, then committed with it', async t => {
+test('approving a step: staged for the client to write its message from, then committed with it, and only what was reviewed', async t => {
 	// No claude window to tell.
 	fakeTmux(t);
 	const { dir, project } = await gitFixture([]);
@@ -247,9 +247,13 @@ test('approving a step: staged for the client to write its message from, then co
 	writeFileSync(join(project, 'new.txt'), 'new\n');
 	const staged = await connection.request({ op: 'stage', thread: '1' });
 	assert.deepEqual(staged.data, { staged: true });
+	// claude, still at work while the message is written: not part of the step that was reviewed.
+	writeFileSync(join(project, 'later.txt'), 'later\n');
 	const approved = await connection.request({ op: 'approve', thread: '1', message: 'Add the new file' });
 	assert.equal(approved.ok, true, approved.message);
 	assert.match(approved.message, /^Committed step on work · ✓ The step/);
 	assert.equal((await git(project, 'log', '-1', '--format=%s')).stdout, 'Add the new file');
+	assert.equal((await git(project, 'show', '--name-only', '--format=', 'HEAD')).stdout, 'new.txt');
+	assert.match((await git(project, 'status', '--porcelain')).stdout, /\?\? later\.txt/);
 	assert.equal(core.state().threads[0]!.todos![0]!.status, 'done');
 });

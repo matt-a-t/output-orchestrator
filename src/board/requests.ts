@@ -37,7 +37,7 @@ async function localRequest(board: Board, { id, thread: threadId, local }: Extra
 }
 
 /** Like moving to PR on the board, except the description is given (or claude's draft, unedited) and there's no popup. */
-async function prRequest(board: Board, { id, thread: threadId, title, body, quiz }: Extract<Request, { op: 'pr' }>): Promise<Response> {
+async function prRequest(board: Board, { id, thread: threadId, title, body, quiz, asWritten }: Extract<Request, { op: 'pr' }>): Promise<Response> {
 	const state = board.state();
 	const thread = state.threads.find(t => t.id === threadId);
 	if (!thread) return { id, ok: false, message: `No thread #${threadId}` };
@@ -51,6 +51,8 @@ async function prRequest(board: Board, { id, thread: threadId, title, body, quiz
 			await openPr(board, thread, {
 				status: text => board.setBusy(text),
 				describe: async (cwd, thread, base) => {
+					// The board's own PR form gave the ticket's prefix and link to edit already.
+					if (asWritten && body !== undefined) return { title: title ?? thread.title, body };
 					const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
 					const draft =
 						body !== undefined

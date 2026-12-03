@@ -48,7 +48,8 @@ export function threadWindowLabel(thread: { id: string; title: string }): string
  * it by. Only this window's formats change, keeping the user's own (theme and all) apart from the name.
  */
 export async function labelWindow(name: string, label: string): Promise<void> {
-	const target = ['-w', '-t', `:${name}`];
+	// A window of this session, or one given with its session (`$3:oo-server`).
+	const target = ['-w', '-t', name.includes(':') ? name : `:${name}`];
 	// The status bar reads #[ as a style, so a title's # is doubled; ## shows as one #.
 	await execa('tmux', ['set-option', ...target, '@oo-label', label.replaceAll('#', '##')]);
 	for (const option of ['window-status-format', 'window-status-current-format']) {

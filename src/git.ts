@@ -216,6 +216,11 @@ export async function commit(cwd: string, message: string): Promise<void> {
 /** Stage everything; returns false if there's nothing to commit. */
 export async function stageAll(cwd: string): Promise<boolean> {
 	await git(cwd, ['add', '--all']);
+	return hasStaged(cwd);
+}
+
+/** Whether anything is staged to commit. */
+export async function hasStaged(cwd: string): Promise<boolean> {
 	const staged = await execa('git', ['-C', cwd, 'diff', '--cached', '--quiet'], { reject: false });
 	return staged.exitCode !== 0;
 }

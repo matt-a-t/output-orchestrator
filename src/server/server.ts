@@ -6,11 +6,9 @@ import { connect, createServer, type Socket } from 'node:net';
 import type { BoardCore } from '../core/core.js';
 import { errorMessage } from '../errors.js';
 import { PRIVATE_FILE } from '../state.js';
-import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type ClientMessage, type Reply, type ServerRequest } from './protocol.js';
-
-type Progress = Parameters<typeof performCommand>[3];
 import { isKnownOp, unknownOp } from '../requests.js';
 import { isCommand, performCommand, type Command, type CommandContext } from './commands.js';
+import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type ClientMessage, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
 
 export type BoardServer = {
 	/** Where it listens. */
@@ -45,42 +43,52 @@ export async function startServer(
 		rmSync(file, { force: true });
 	}
 	const clients = new Set<Socket>();
+	// The clients that subscribed: each change is diffed and serialized once, and the same line goes to them all.
+	const subscribers = new Set<Socket>();
+	const broadcast = (message: ServerMessage) => {
+		if (!subscribers.size) return;
+		const line = `${JSON.stringify(message)}\n`;
+		for (const socket of subscribers) if (!socket.destroyed && socket.writable) socket.write(line);
+	};
+	let last = core.snapshot();
+	// A run of changes in one tick goes as one patch.
+	let queued = false;
+	const flush = () => {
+		if (!queued) return;
+		queued = false;
+		const next = core.snapshot();
+		const patch = diffSnapshot(last, next);
+		last = next;
+		if (patch) broadcast({ type: 'patch', patch });
+	};
+	const unsubscribe = core.subscribe(() => {
+		if (queued) return;
+		queued = true;
+		setImmediate(flush);
+	});
+	const unsay = core.onSay(text => broadcast({ type: 'say', message: text }));
 	const server = createServer(socket => {
 		clients.add(socket);
-		const stops: (() => void)[] = [];
 		const drop = () => {
 			clients.delete(socket);
-			for (const stop of stops.splice(0)) stop();
+			subscribers.delete(socket);
 		};
 		socket.on('close', drop);
 		socket.on('error', drop);
 		send(socket, { type: 'hello', build, pid: process.pid });
 		onMessages<ClientMessage>(socket, message => {
 			if (message.type === 'subscribe') {
-				if (stops.length) return;
-				let last = core.snapshot();
-				send(socket, { type: 'snapshot', snapshot: toWire(last) });
-				// A run of changes in one tick goes as one patch.
-				let queued = false;
-				stops.push(
-					core.subscribe(() => {
-						if (queued) return;
-						queued = true;
-						setImmediate(() => {
-							queued = false;
-							const next = core.snapshot();
-							const patch = diffSnapshot(last, next);
-							last = next;
-							if (patch) send(socket, { type: 'patch', patch });
-						});
-					}),
-					core.onSay(text => send(socket, { type: 'say', message: text })),
-				);
+				if (subscribers.has(socket)) return;
+				// The snapshot as it is now: a patch still queued from before it applies to it all the same.
+				send(socket, { type: 'snapshot', snapshot: toWire(core.snapshot()) });
+				subscribers.add(socket);
 				return;
 			}
 			if (message.type === 'request') {
-				const progress = (update: { busy?: string | null; message?: string }) => send(socket, { type: 'progress', id: message.id, ...update });
+				const progress = (update: Progress) => send(socket, { type: 'progress', id: message.id, ...update });
 				void answer(core, message.request, message.id, message.context ?? {}, progress).then(response => {
+					// What the request changed reaches the client before its reply does.
+					flush();
 					send(socket, { type: 'reply', id: message.id, response });
 					if (message.request.op === 'shutdown') onShutdown?.();
 				});
@@ -99,6 +107,8 @@ export async function startServer(
 		file,
 		close: () =>
 			new Promise(resolve => {
+				unsubscribe();
+				unsay();
 				for (const socket of clients) socket.destroy();
 				server.close(() => {
 					rmSync(file, { force: true });
@@ -108,7 +118,7 @@ export async function startServer(
 	};
 }
 
-async function answer(core: BoardCore, request: ServerRequest, id: string, context: CommandContext, progress: Progress): Promise<Reply> {
+async function answer(core: BoardCore, request: ServerRequest, id: string, context: CommandContext, progress: (update: Progress) => void): Promise<Reply> {
 	if (request.op === 'shutdown') return { id, ok: true, message: 'Stopping the oo server' };
 	try {
 		if (isCommand(request)) return { id, ...(await performCommand(core, request, context, progress)) };
