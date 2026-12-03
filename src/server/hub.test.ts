@@ -128,3 +128,16 @@ test("a peer that declared nothing has its questions declined without being sent
 	assert.deepEqual(reply.type === 'reply' && reply.response.message, 'Cancelled');
 	assert.ok(!fake.received.some(m => m.type === 'ask'));
 });
+
+test('a request without its request is answered as malformed, and the hub goes on', async () => {
+	const { hub } = hubOn();
+	const fake = fakePeer();
+	const client = hub.attach(fake.peer);
+	// As an old or broken page might send it over the WebSocket, unchecked.
+	client.receive(JSON.parse('{"type":"request","id":"bad"}'));
+	const reply = await fake.next(m => m.type === 'reply' && m.id === 'bad');
+	assert.deepEqual(reply.type === 'reply' && [reply.response.ok, reply.response.message], [false, 'Malformed request']);
+	client.receive({ type: 'request', id: 'good', request: { op: 'move', thread: '1', column: 'polish' } });
+	const good = await fake.next(m => m.type === 'reply' && m.id === 'good');
+	assert.equal(good.type === 'reply' && good.response.ok, true);
+});

@@ -77,10 +77,14 @@ test('the threads of a column, of one project if picked, in board order: high pr
 	);
 });
 
-test('the Remote Control link, from the id Claude Code keeps', () => {
-	assert.equal(remoteUrl(undefined), undefined);
-	assert.equal(remoteUrl('session_abc'), 'https://claude.ai/code/session_abc');
-	assert.equal(remoteUrl('cse_abc'), 'https://claude.ai/code/session_abc');
+test('the Remote Control link, from the id Claude Code keeps, while its claude is open', () => {
+	const t = thread('1');
+	const open = (remote?: string) => snapshot([t], { liveWindows: new Set(['oo-1']), remotes: remote ? { '1': remote } : {} });
+	assert.equal(remoteUrl(open(), t), undefined);
+	assert.equal(remoteUrl(open('session_abc'), t), 'https://claude.ai/code/session_abc');
+	assert.equal(remoteUrl(open('cse_abc'), t), 'https://claude.ai/code/session_abc');
+	// Its window closed without SessionEnd (idle close): the id it kept is no use.
+	assert.equal(remoteUrl(snapshot([t], { remotes: { '1': 'session_abc' } }), t), undefined);
 });
 
 test("a diff a file at a time, its lines marked, and each file's count of lines added and removed", () => {

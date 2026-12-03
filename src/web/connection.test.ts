@@ -37,6 +37,7 @@ function channel(answer: 'y' | 'n' | null = 'y') {
 		ask: async question => (asked.push(question), answer),
 		edit: async () => null,
 		wait: wait => void waits.push(wait),
+		reset: () => {},
 	};
 	return { ui, asked, waits };
 }
@@ -146,6 +147,7 @@ test('approving a step from the page: the commit form comes to the page, and the
 			return commitFormReply({ message: `${message}, edited on the phone`, notes: '' });
 		},
 		wait: () => {},
+		reset: () => {},
 	};
 	const connection = new Connection(ui, `ws://127.0.0.1:${web.port}/ws?token=tok`);
 	cleanups.push(() => connection.close());
@@ -186,4 +188,30 @@ test("opening a PR from the page without the quiz asks it first, and saying no o
 	assert.deepEqual(asked, ["Open #1's PR without the pop quiz, with claude's description?"]);
 	assert.equal(core.state().threads[0]!.column, 'polish');
 	assert.equal((await git(origin, 'branch', '--list', 'work')).stdout, '');
+});
+
+test("the server going mid-question closes the page's sheets, and the request is told it's lost", async () => {
+	const { url } = await served();
+	let resets = 0;
+	let asked!: () => void;
+	const asking = new Promise<void>(resolve => (asked = resolve));
+	const ui: ChannelUi = {
+		can: ['ask'],
+		// Never answered: the phone's asleep with the question up.
+		ask: () => (asked(), new Promise(() => {})),
+		edit: async () => null,
+		wait: () => {},
+		reset: () => void resets++,
+	};
+	const connection = new Connection(ui, url);
+	cleanups.push(() => connection.close());
+	connection.connect();
+	await until(connection, () => connection.state === 'open');
+	const reply = connection.request({ op: 'finish', thread: '1' });
+	await asking;
+	// The server goes (cleanups stop it), and the socket with it.
+	for (const cleanup of cleanups.splice(0, 3).reverse()) await cleanup();
+	const { ok, message } = await reply;
+	assert.deepEqual([ok, message], [false, 'Lost the connection to oo before it answered']);
+	assert.ok(resets >= 1);
 });

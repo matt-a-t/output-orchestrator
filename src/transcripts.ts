@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -111,6 +111,37 @@ export function lastAssistantText(transcriptPath: string): string | undefined {
 	} catch {
 		return;
 	}
+	return lastAssistantTextIn(text);
+}
+
+// Enough of a transcript's end to hold claude's last message.
+const LAST_MESSAGE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * lastAssistantText, reading only the transcript's end and without blocking: for the server, where a whole transcript
+ * (tens of MB) read at once would hold up every client.
+ */
+export async function lastAssistantTextAsync(transcriptPath: string): Promise<string | undefined> {
+	let file;
+	try {
+		file = await open(transcriptPath, 'r');
+	} catch {
+		return;
+	}
+	try {
+		const { size } = await file.stat();
+		const length = Math.min(size, LAST_MESSAGE_BYTES);
+		const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
+		// The first line is likely cut off part way; it won't parse, so it's skipped.
+		return lastAssistantTextIn(buffer.toString('utf8'));
+	} catch {
+		return;
+	} finally {
+		await file.close();
+	}
+}
+
+function lastAssistantTextIn(text: string): string | undefined {
 	const entries: { id?: string; text: string }[] = [];
 	for (const line of text.split('\n')) {
 		if (!line) continue;

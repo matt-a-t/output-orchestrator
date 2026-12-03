@@ -1,5 +1,5 @@
 // A thread's details: what it is and where it's at, what can be done with it (the terminal's keys on a thread, as
-// buttons), a message for its claude, its checkpoints, messages and plan.
+// buttons), a comment for its claude, its checkpoints, messages and plan.
 
 import { useState } from 'preact/hooks';
 import { senderLabel, shownTodo, TODO_MARKS, todoProgress, undelivered } from '../boardRules.js';
@@ -44,7 +44,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 
 			<Actions snapshot={snapshot} thread={t} run={run} />
 			<RemoteLink snapshot={snapshot} thread={t} />
-			<MessageBox thread={t} run={run} open={claudeOpen(snapshot, t)} />
+			<CommentBox thread={t} run={run} open={claudeOpen(snapshot, t)} />
 
 			{todos.length > 0 && (
 				<section>
@@ -179,7 +179,7 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 
 /** Its claude in the Claude app, through Remote Control when that's on for it. */
 function RemoteLink({ snapshot, thread: t }: { snapshot: Snapshot; thread: Thread }) {
-	const url = remoteUrl(snapshot.remotes[t.id]);
+	const url = remoteUrl(snapshot, t);
 	if (url) {
 		return (
 			<p class="remote">
@@ -202,8 +202,8 @@ function RemoteLink({ snapshot, thread: t }: { snapshot: Snapshot; thread: Threa
 	);
 }
 
-/** A message for the thread's claude: pasted in if its window is open, else it's woken with it (the terminal's c). */
-function MessageBox({ thread: t, run, open }: { thread: Thread; run: Run; open: boolean }) {
+/** A comment for the thread's claude: pasted in if its window is open, else it's woken with it (the terminal's c). */
+function CommentBox({ thread: t, run, open }: { thread: Thread; run: Run; open: boolean }) {
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
 	const submit = async (e: Event) => {
@@ -215,9 +215,9 @@ function MessageBox({ thread: t, run, open }: { thread: Thread; run: Run; open: 
 		if (reply.ok) setText('');
 	};
 	return (
-		<form class="message" onSubmit={submit}>
-			<label for={`message-${t.id}`}>Tell claude</label>
-			<textarea id={`message-${t.id}`} rows={3} value={text} onInput={e => setText((e.target as HTMLTextAreaElement).value)} placeholder={open ? 'Pasted into its window' : 'Wakes it with this'} />
+		<form class="comment" onSubmit={submit}>
+			<label for={`comment-${t.id}`}>Tell claude</label>
+			<textarea id={`comment-${t.id}`} rows={3} value={text} onInput={e => setText((e.target as HTMLTextAreaElement).value)} placeholder={open ? 'Pasted into its window' : 'Wakes it with this'} />
 			<button class="primary" type="submit" disabled={sending || !text.trim()}>
 				{sending ? 'Sending…' : 'Send'}
 			</button>

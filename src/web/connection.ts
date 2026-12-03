@@ -19,6 +19,11 @@ export type ChannelUi = {
 	edit: (title: string, form: FormKind, text: string) => Promise<string | null>;
 	/** Show a wait, or (null) close it; `signal` sends cancel, skip or accept back. */
 	wait: (wait: Wait | null, signal: (signal: Signal) => void) => void;
+	/**
+	 * The connection's gone: close every question, form and wait still open, answering them null. The server has
+	 * declined them already (a request ends with the connection it came on), so nothing they'd send could reach it.
+	 */
+	reset: () => void;
 };
 
 export type ConnectionState = 'connecting' | 'open' | 'closed' | 'unauthorized';
@@ -76,7 +81,6 @@ export class Connection {
 			if (this.#ws !== ws) return;
 			this.#ws = undefined;
 			this.#failWaiting();
-			this.ui.wait(null, () => {});
 			if (opened) return this.#retryLater();
 			// Refused before it opened: signed out (the token was rotated), or oo isn't running.
 			void fetch(new URL('/', this.url.replace(/^ws/, 'http')), { method: 'HEAD', cache: 'no-store' })
@@ -115,10 +119,11 @@ export class Connection {
 		return () => void this.#sayListeners.delete(listener);
 	}
 
-	/** The requests still waiting can't be answered now: they get LOST. */
+	/** The requests still waiting can't be answered now: they get LOST, and what they're asking is closed. */
 	#failWaiting() {
 		for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: LOST });
 		this.#waiting.clear();
+		this.ui.reset();
 	}
 
 	#retryLater() {

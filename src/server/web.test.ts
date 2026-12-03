@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { WebSocket } from 'ws';
@@ -32,7 +33,7 @@ async function served() {
 	const web = await startWeb(hub, { port: 0, token: () => webToken(dir), staticDir });
 	cleanups.push(() => core.stop(), () => hub.close(), () => web.close());
 	const base = `http://127.0.0.1:${web.port}`;
-	return { dir, core, token, base, port: web.port };
+	return { dir, core, token, base, port: web.port, staticDir };
 }
 
 const get = (url: string, headers: Record<string, string> = {}) => fetch(url, { headers, redirect: 'manual' });
@@ -234,4 +235,30 @@ test('a port already taken fails the start', async () => {
 	const hub = startHub(core, { build: 'test-build' });
 	cleanups.push(() => core.stop(), () => hub.close());
 	await assert.rejects(startWeb(hub, { port, token: () => 'x' }), /EADDRINUSE/);
+});
+
+test("a file that can't be read cuts its response short, and the server goes on", async () => {
+	const { token, base, staticDir } = await served();
+	// Found, then failing as it's read: as when a rebuild clears the page's files mid-request.
+	writeFileSync(join(staticDir, 'locked.js'), 'x');
+	chmodSync(join(staticDir, 'locked.js'), 0o000);
+	const auth = { cookie: `oo_token=${token}` };
+	await get(`${base}/locked.js`, auth).then(
+		r => r.text(),
+		() => undefined,
+	);
+	assert.equal((await get(`${base}/app.js`, auth)).status, 200);
+});
+
+test('a client that resets the connection while its upgrade is refused leaves the server running', async () => {
+	const { token, base, port } = await served();
+	for (let i = 0; i < 20; i++) {
+		const raw = connect(port, '127.0.0.1');
+		raw.on('error', () => {});
+		await new Promise(resolve => raw.once('connect', resolve));
+		raw.write('GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+		raw.resetAndDestroy();
+	}
+	await new Promise(resolve => setTimeout(resolve, 100));
+	assert.equal((await get(`${base}/app.js`, { cookie: `oo_token=${token}` })).status, 200);
 });

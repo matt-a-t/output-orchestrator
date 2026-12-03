@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { contextUse, describeContext, formatTokens, lastAssistantText, readContextUse, shortDuration, worthFreshStart } from './transcripts.js';
+import { contextUse, describeContext, formatTokens, lastAssistantText, lastAssistantTextAsync, readContextUse, shortDuration, worthFreshStart } from './transcripts.js';
 
 const entry = (e: object) => JSON.stringify(e);
 
@@ -26,6 +26,25 @@ test("reads claude's last message, all of its text blocks, skipping subagents", 
 	);
 	assert.equal(lastAssistantText(file), 'Done: red\n\nand more');
 	assert.equal(lastAssistantText(join(tmpdir(), 'oo-missing.jsonl')), undefined);
+});
+
+test("the server reads claude's last message from the transcript's end alone, without blocking", async () => {
+	const file = join(mkdtempSync(join(tmpdir(), 'oo-test-')), 't.jsonl');
+	// More than it reads before the last message, which is all it needs.
+	const filler = entry({ type: 'user', message: { content: 'x'.repeat(1024 * 1024) } });
+	writeFileSync(
+		file,
+		[
+			entry({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'earlier' }] } }),
+			filler,
+			filler,
+			filler,
+			entry({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'The last one' }] } }),
+			'',
+		].join('\n'),
+	);
+	assert.equal(await lastAssistantTextAsync(file), 'The last one');
+	assert.equal(await lastAssistantTextAsync(join(tmpdir(), 'oo-missing.jsonl')), undefined);
 });
 
 const turn = (at: string, usage: object, extra: object = {}) => entry({ type: 'assistant', timestamp: at, message: { usage }, ...extra });

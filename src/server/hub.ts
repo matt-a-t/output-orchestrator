@@ -82,6 +82,9 @@ export function startHub(core: BoardCore, { build, onShutdown }: { build: string
 						return;
 					}
 					if (message.type === 'request') {
+						// The WebSocket's messages are whatever a browser sent: one without its request is answered, not run.
+						const { request } = message as { request?: { op?: unknown } };
+						if (typeof request?.op !== 'string') return send({ type: 'reply', id: message.id, response: { id: message.id, ok: false, message: 'Malformed request' } });
 						const progress = (update: Progress) => send({ type: 'progress', id: message.id, ...update });
 						const asker = new Asker(message.id, send, () => can);
 						if (dropped) asker.close();

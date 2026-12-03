@@ -27,7 +27,7 @@ import type { ProgressPopup } from '../tmux.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
 import { approvedTodo } from '../threads.js';
-import { lastAssistantText } from '../transcripts.js';
+import { lastAssistantTextAsync } from '../transcripts.js';
 import type { Asker } from './asker.js';
 import { remotePopup } from './remotePopup.js';
 import type { Progress, Reply, ServerRequest } from './protocol.js';
@@ -183,9 +183,9 @@ const onKey = (board: Board, id: string, fn: (board: Board, thread: Thread) => u
 	return thread && onThread(fn, options)(board, thread);
 };
 
-/** Run `fn` in the thread's worktree, as d, c and v do. */
-const inThreadWorktree = (board: Board, id: string, fn: (cwd: string, thread: Thread) => unknown) =>
-	onKey(board, id, (board, thread) => inWorktree(board, thread, async cwd => void (await fn(cwd, thread)), { git: true }));
+/** Run `fn` in the thread's worktree, as d, c and v do, `label` its busy line meanwhile. */
+const inThreadWorktree = (board: Board, id: string, fn: (cwd: string, thread: Thread) => unknown, label?: string) =>
+	onKey(board, id, (board, thread) => inWorktree(board, thread, async cwd => void (await fn(cwd, thread)), { git: true, label }));
 
 /**
  * How a command reaches the client that sent it, beyond its board: the popup it shows its waits and forms in,
@@ -259,7 +259,7 @@ export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, {
 	diff: {
 		run: async (board, { thread: id, kind }) => {
 			let diffed: Diffed | undefined;
-			await inThreadWorktree(board, id, async (cwd, thread) => void (diffed = await diffOf(cwd, thread, kind)));
+			await inThreadWorktree(board, id, async (cwd, thread) => void (diffed = await diffOf(cwd, thread, kind)), 'getting the diff');
 			return diffed;
 		},
 	},
@@ -344,16 +344,21 @@ async function approveStep(board: Board, cwd: string, thread: Thread, progress: 
 
 const noPr = (board: Board, thread: Thread) => board.setMessage(`✗ #${thread.id} has no PR`);
 
+/** The diff's first MAX_DIFF_BYTES, cut at the end of a line, so neither a line nor a character is left half there. */
+function cutDiff(diff: string): string {
+	const head = Buffer.from(diff).subarray(0, MAX_DIFF_BYTES).toString('utf8');
+	return head.slice(0, head.lastIndexOf('\n') + 1);
+}
+
 /** The step's (uncommitted) or the thread's diff, as d and D show it, without colour. */
 async function diffOf(cwd: string, thread: Thread, kind: DiffKind): Promise<Diffed> {
-	const response = (thread.transcriptPath && lastAssistantText(thread.transcriptPath)) || undefined;
-	const args = await diffArgs(cwd, kind, thread);
+	const [response, args] = await Promise.all([thread.transcriptPath ? lastAssistantTextAsync(thread.transcriptPath) : undefined, diffArgs(cwd, kind, thread)]);
 	if (!args) {
 		const todos = thread.todos ?? [];
 		const item = kind === 'step' ? approvedTodo(todos) : -1;
 		return { empty: true, ...(item !== -1 && { todo: todos[item]!.subject }), response };
 	}
 	const { stdout: diff } = await execa('git', ['-C', cwd, ...args, '--no-color', '--no-ext-diff'], { maxBuffer: 64 * 1024 * 1024 });
-	const truncated = diff.length > MAX_DIFF_BYTES;
-	return { empty: false, diff: truncated ? diff.slice(0, MAX_DIFF_BYTES) : diff, truncated, response };
+	const truncated = Buffer.byteLength(diff) > MAX_DIFF_BYTES;
+	return { empty: false, diff: truncated ? cutDiff(diff) : diff, truncated, response };
 }

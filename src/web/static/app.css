@@ -549,7 +549,7 @@ pre {
 .actions button,
 .button,
 .bar button,
-.message button {
+.comment button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -566,7 +566,7 @@ pre {
 .actions .primary,
 .button.primary,
 .bar .primary,
-.message .primary {
+.comment .primary {
 	background: var(--accent);
 	border-color: var(--accent);
 	color: var(--surface);
@@ -590,20 +590,20 @@ button:disabled {
 	overflow-wrap: anywhere;
 }
 
-/* Forms: the message for claude, and the sheets'. */
+/* Forms: the comment for claude, and the sheets'. */
 
-.message {
+.comment {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
 	margin-top: 20px;
 }
-.message label,
+.comment label,
 .form label {
 	font-size: 13px;
 	color: var(--muted);
 }
-.message button {
+.comment button {
 	align-self: flex-end;
 }
 textarea,

@@ -5,13 +5,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Snapshot } from '../core/core.js';
-import type { YesNo } from '../server/asker.js';
-import type { Signal, Wait } from '../server/wire.js';
 import { ALL_COLUMNS, COLUMNS, hidden, type Column } from '../boardRules.js';
 import { resultMessage } from '../errors.js';
 import type { Thread } from '../state.js';
-import type { FormKind } from '../tmux.js';
-import type { ChannelUi, Connection } from './connection.js';
+import type { Asking, Channel, Waiting } from './channel.js';
+import type { Connection } from './connection.js';
 import { Details } from './details.js';
 import { DiffView } from './diff.js';
 import { EditSheet } from './forms.js';
@@ -68,70 +66,7 @@ function useRoute(): Route {
 
 
 
-// The channel: one question or wait at a time, shown as a sheet over whatever's on screen.
-
-type Asking = { question: string; no: boolean; answer: (answer: YesNo) => void };
-type Waiting = { wait: Wait; signal: (signal: Signal) => void; accept: boolean };
-/** A form to fill in (see formText.ts for its text in and out); answered with null when closed. */
-export type Editing = { title: string; form: FormKind; text: string; answer: (text: string | null) => void };
-
-/** The page's ChannelUi, as state a component can draw: what's being asked, and what's being waited on. */
-export function createChannel() {
-	let asking: Asking[] = [];
-	let editing: Editing[] = [];
-	let waiting: Waiting | null = null;
-	const listeners = new Set<() => void>();
-	const changed = () => listeners.forEach(l => l());
-	/** Queue a question or form until it's answered: one at a time on screen, in the order they came. */
-	const enqueue = <A, E extends { answer: (answer: A) => void }>(get: () => E[], set: (list: E[]) => void, fields: Omit<E, 'answer'>) =>
-		new Promise<A>(resolve => {
-			const entry = {
-				...fields,
-				answer: (answer: A) => {
-					set(get().filter(e => e !== entry));
-					changed();
-					resolve(answer);
-				},
-			} as E;
-			set([...get(), entry]);
-			changed();
-		});
-	const ui: ChannelUi = {
-		can: ['ask', 'edit'],
-		ask: (question, no) =>
-			enqueue<YesNo, Asking>(
-				() => asking,
-				list => (asking = list),
-				{ question, no },
-			),
-		edit: (title, form, text) =>
-			enqueue<string | null, Editing>(
-				() => editing,
-				list => (editing = list),
-				{ title, form, text },
-			),
-		wait: (wait, signal) => {
-			waiting = wait ? { wait, signal, accept: false } : null;
-			changed();
-		},
-	};
-	return {
-		ui,
-		state: () => ({ asking: asking[0], editing: editing[0], waiting }),
-		toggleAccept: () => {
-			if (!waiting) return;
-			waiting = { ...waiting, accept: !waiting.accept };
-			waiting.signal({ action: 'accept', on: waiting.accept });
-			changed();
-		},
-		subscribe: (listener: () => void) => {
-			listeners.add(listener);
-			return () => void listeners.delete(listener);
-		},
-	};
-}
-
-export type Channel = ReturnType<typeof createChannel>;
+// The channel (channel.ts): one question or wait at a time, shown as a sheet over whatever's on screen.
 
 function useChannel(channel: Channel) {
 	const [state, setState] = useState(channel.state);
@@ -241,8 +176,8 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 			</div>
 			{/* A form takes the place of the wait it follows, as in the terminal's popup. */}
 			{waiting && !editing && <WaitSheet waiting={waiting} toggleAccept={channel.toggleAccept} />}
-			{editing && <EditSheet editing={editing} />}
-			{asking && <AskSheet asking={asking} />}
+			{editing && <EditSheet key={editing.id} editing={editing} />}
+			{asking && <AskSheet key={asking.id} asking={asking} />}
 		</div>
 	);
 }

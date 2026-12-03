@@ -93,13 +93,16 @@ test('an empty step with no checkpoint to tick off says only that', async t => {
 	assert.deepEqual(await diff('step'), { empty: true });
 });
 
-test('a diff too big for a phone is cut, and says so', async t => {
+test('a diff too big for a phone is cut at a line within its bytes, and says so', async t => {
 	const { project, diff } = await threadOnBranch(t);
-	writeFileSync(join(project, 'big.txt'), Array.from({ length: 5000 }, (_, i) => `line ${i} ${'y'.repeat(80)}`).join('\n'));
+	// Three bytes a character: counted in characters, it would be three times the size.
+	writeFileSync(join(project, 'big.txt'), Array.from({ length: 5000 }, (_, i) => `line ${i} ${'語'.repeat(80)}`).join('\n'));
 	const big = await diff('step');
 	assert.ok(!big.empty);
 	assert.equal(big.truncated, true);
-	assert.equal(big.diff.length, MAX_DIFF_BYTES);
+	const bytes = Buffer.byteLength(big.diff);
+	assert.ok(bytes <= MAX_DIFF_BYTES && bytes > MAX_DIFF_BYTES - 1000, `${bytes} bytes`);
+	assert.ok(big.diff.endsWith('\n') && !big.diff.includes('\uFFFD'));
 	assert.match(big.diff, /big\.txt/);
 });
 

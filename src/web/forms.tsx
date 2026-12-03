@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { answerReplyText, commitFormReply, prReplyText, readCommitFormText, readPrText, readQuizFormText, resultsReplyText, score, type QuizFormInput } from '../formText.js';
 import type { Answers, Quiz } from '../quiz.js';
-import type { Editing } from './app.js';
+import type { Editing } from './channel.js';
 
 export function EditSheet({ editing }: { editing: Editing }) {
 	switch (editing.form) {

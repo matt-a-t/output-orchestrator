@@ -4,7 +4,7 @@
 // It listens on 127.0.0.1 only; the phone reaches it through `tailscale serve`, which adds HTTPS. Everything needs the
 // token (webToken.ts): `/?token=…` trades it for a cookie and redirects to `/`, so it's not left in the address bar.
 
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { extname, join, resolve, sep } from 'node:path';
@@ -71,6 +71,9 @@ export async function startWeb(
 
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
 	server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+		// Node takes its own error listener off the socket before handing it over, and ws adds one only once it
+		// accepts it: a client that goes away while being refused would otherwise be an uncaught error, ending the server.
+		socket.on('error', () => socket.destroy());
 		const url = new URL(req.url ?? '/', 'http://localhost');
 		const refuse = (status: string) => {
 			socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -153,7 +156,7 @@ function serveFile(root: string, pathname: string, req: IncomingMessage, res: Se
 		return plain(res, 400, 'Bad request');
 	}
 	if (!path.startsWith(root + sep)) return plain(res, 404, 'Not found');
-	if (!existsSync(path) || !statSync(path).isFile()) {
+	if (!isFile(path)) {
 		if (pathname === '/') return plain(res, 404, 'The page isn’t built: run `npm run build` in oo’s checkout');
 		return plain(res, 404, 'Not found');
 	}
@@ -166,7 +169,18 @@ function serveFile(root: string, pathname: string, req: IncomingMessage, res: Se
 		'X-Frame-Options': 'DENY',
 	});
 	if (req.method === 'HEAD') return void res.end();
-	createReadStream(path).pipe(res);
+	// Gone since the check (a rebuild clears dist/web): the response is cut short rather than the server ending.
+	createReadStream(path)
+		.on('error', () => res.destroy())
+		.pipe(res);
+}
+
+function isFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
 }
 
 function plain(res: ServerResponse, status: number, text: string): void {

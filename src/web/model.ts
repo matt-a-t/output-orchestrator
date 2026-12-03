@@ -88,9 +88,13 @@ export function threadsIn(snapshot: Snapshot, column: Column, project: string | 
 	return byPriority(snapshot.state.threads.filter(t => t.column === column && (!project || t.project === project)));
 }
 
-/** Where the Claude app opens the thread's claude through Remote Control, if it has a connection (see remotes). */
-export function remoteUrl(remote: string | undefined): string | undefined {
-	if (!remote) return undefined;
+/**
+ * Where the Claude app opens the thread's claude through Remote Control, if it has a connection (see remotes). Only
+ * while its window is open: a claude closed without SessionEnd (idle close kills its window) keeps its last id.
+ */
+export function remoteUrl(snapshot: Snapshot, t: Thread): string | undefined {
+	const remote = snapshot.remotes[t.id];
+	if (!remote || !claudeOpen(snapshot, t)) return undefined;
 	// Claude Code keeps it as session_… or cse_…; the app's links take session_.
 	return `https://claude.ai/code/${encodeURIComponent(remote.replace(/^cse_/, 'session_'))}`;
 }
