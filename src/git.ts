@@ -4,7 +4,28 @@ import { execa } from 'execa';
 import { DATA_DIR, type Thread } from './state.js';
 import { ticketBranchPart } from './tickets.js';
 
-const git = (cwd: string, args: string[]) => execa('git', ['-C', cwd, ...args]);
+/**
+ * Never let git ask for a username or password on the terminal: the board's is hidden under Ink, so a
+ * failing credential helper would leave a push or fetch waiting there forever. Merged into process.env.
+ */
+const GIT_ENV = { GIT_TERMINAL_PROMPT: '0' };
+
+const git = (cwd: string, args: string[]) => execa('git', ['-C', cwd, ...args], { env: GIT_ENV });
+
+const CREDENTIALS_FAILED = /could not read Username|could not read Password|Authentication failed|terminal prompts disabled/;
+
+/** Run git that talks to origin, explaining a failure to get credentials instead of passing on git's own words. */
+async function network(cwd: string, args: string[]): Promise<void> {
+	try {
+		await git(cwd, args);
+	} catch (err) {
+		const stderr = (err as { stderr?: unknown }).stderr;
+		if (typeof stderr === 'string' && CREDENTIALS_FAILED.test(stderr)) {
+			throw new Error("git can't get credentials for origin — check your credential helper (e.g. `gh auth setup-git`)", { cause: err });
+		}
+		throw err;
+	}
+}
 
 /** Defaults to a path named after the project; renaming the project pins the old one on the thread. */
 export function worktreePath(thread: Thread): string {
@@ -90,7 +111,7 @@ export async function ensureWorktree(repo: string, thread: Thread): Promise<Pick
 	}
 	const base = (await defaultBranch(repo)) ?? 'main';
 	// Start from origin's copy when we can fetch it, so the branch isn't behind a stale local main.
-	const fetched = await execa('git', ['-C', repo, 'fetch', 'origin', base], { reject: false });
+	const fetched = await execa('git', ['-C', repo, 'fetch', 'origin', base], { reject: false, env: GIT_ENV });
 	const start = fetched.exitCode === 0 ? `origin/${base}` : base;
 	await git(repo, ['worktree', 'add', '-b', branch, '--no-track', path, start]);
 	return { branch, base };
@@ -134,7 +155,7 @@ export async function restartBranch(repo: string, thread: Thread, branch: string
  * missing some. A PR into another thread's branch needs it there, or GitHub shows that thread's commits too.
  */
 export async function pushState(repo: string, branch: string): Promise<'pushed' | 'missing' | 'behind'> {
-	const fetched = await execa('git', ['-C', repo, 'fetch', 'origin', branch], { reject: false });
+	const fetched = await execa('git', ['-C', repo, 'fetch', 'origin', branch], { reject: false, env: GIT_ENV });
 	if (fetched.exitCode !== 0) return 'missing';
 	if (!(await refExists(repo, `refs/heads/${branch}`))) return 'pushed';
 	const contained = await execa('git', ['-C', repo, 'merge-base', '--is-ancestor', branch, `origin/${branch}`], { reject: false });
@@ -153,7 +174,7 @@ export async function currentRef(repo: string): Promise<string> {
  * retired `master`). Offline, it falls back to that local ref.
  */
 export async function defaultBranch(repo: string): Promise<string | undefined> {
-	const remote = await execa('git', ['-C', repo, 'ls-remote', '--symref', 'origin', 'HEAD'], { reject: false, timeout: 10_000 });
+	const remote = await execa('git', ['-C', repo, 'ls-remote', '--symref', 'origin', 'HEAD'], { reject: false, timeout: 10_000, env: GIT_ENV });
 	const named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(remote.stdout)?.[1];
 	if (named) return named;
 	const result = await execa('git', ['-C', repo, 'symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], { reject: false });
@@ -166,7 +187,7 @@ export async function checkout(repo: string, ref: string): Promise<void> {
 
 /** Bring the checked-out branch up to origin's `branch`, refusing anything but a fast-forward. */
 export async function pullBranch(repo: string, branch: string): Promise<void> {
-	await git(repo, ['pull', '-q', '--ff-only', 'origin', branch]);
+	await network(repo, ['pull', '-q', '--ff-only', 'origin', branch]);
 }
 
 /** Whether the worktree has uncommitted changes (including untracked files, unless told not to). */
@@ -243,12 +264,12 @@ export async function restoreChanges(cwd: string): Promise<void> {
 }
 
 export async function pushBranch(cwd: string, branch: string): Promise<void> {
-	await git(cwd, ['push', '-u', 'origin', branch]);
+	await network(cwd, ['push', '-u', 'origin', branch]);
 }
 
 /** Force-push after a rebase, unless origin has commits we haven't seen. */
 export async function forcePushBranch(cwd: string, branch: string): Promise<void> {
-	await git(cwd, ['push', '--force-with-lease', '-u', 'origin', branch]);
+	await network(cwd, ['push', '--force-with-lease', '-u', 'origin', branch]);
 }
 
 /** Whether a rebase in `cwd` stopped partway, e.g. on conflicts. */
@@ -269,11 +290,11 @@ export type RebaseResult = { result: 'up-to-date' | 'rebased' } | { result: 'con
 export async function rebaseTarget(cwd: string, thread: Thread): Promise<string> {
 	if (thread.stackedOn && thread.base) {
 		// It may not be pushed yet, and then the local branch is all there is.
-		await execa('git', ['-C', cwd, 'fetch', 'origin', thread.base], { reject: false });
+		await execa('git', ['-C', cwd, 'fetch', 'origin', thread.base], { reject: false, env: GIT_ENV });
 		return stackStart(cwd, thread.base);
 	}
 	const base = (await defaultBranch(cwd)) ?? thread.base ?? 'main';
-	await git(cwd, ['fetch', 'origin', base]);
+	await network(cwd, ['fetch', 'origin', base]);
 	return `origin/${base}`;
 }
 

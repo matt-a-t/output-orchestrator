@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { execa } from 'execa';
-import { branchName, branchTip, carryChanges, checkout, currentRef, defaultBranch, ensureWorktree, isDirty, pullBranch, pushState, rebaseInProgress, rebaseOnto, rebaseTarget, renameBranch, restartBranch, restoreChanges } from './git.js';
+import { branchName, branchTip, carryChanges, checkout, currentRef, defaultBranch, ensureWorktree, isDirty, pullBranch, pushBranch, pushState, rebaseInProgress, rebaseOnto, rebaseTarget, renameBranch, restartBranch, restoreChanges } from './git.js';
 import type { Thread } from './state.js';
 
 const thread = (t: Partial<Thread>): Thread => ({
@@ -232,4 +233,25 @@ test("after the parent is squash-merged, rebasing from its last commit moves onl
 	const log = await execa('git', ['-C', worktree, 'log', '--format=%s', 'main..HEAD']);
 	assert.equal(log.stdout, 'child');
 	assert.equal(readFileSync(join(worktree, 'f'), 'utf8'), 'child');
+});
+
+test("a push that can't get credentials fails with a hint instead of waiting at a prompt", async t => {
+	// An origin that asks every request to sign in.
+	const server = createServer((_req, res) => res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="oo"' }).end());
+	await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+	t.after(() => server.close());
+	const { port } = server.address() as { port: number };
+	const { worktree } = await repo('oo/x');
+	await execa('git', ['-C', worktree, 'remote', 'add', 'origin', `http://127.0.0.1:${port}/r.git`]);
+	// Clear any helpers from the user's config, then add one that fails, as a broken one does.
+	await execa('git', ['-C', worktree, 'config', 'credential.helper', '']);
+	await execa('git', ['-C', worktree, 'config', '--add', 'credential.helper', '!false']);
+	const started = Date.now();
+	await assert.rejects(pushBranch(worktree, 'oo/x'), (err: Error) => {
+		assert.match(err.message, /can't get credentials for origin/);
+		// git was told not to prompt, rather than failing for want of a terminal.
+		assert.match((err.cause as { stderr: string }).stderr, /terminal prompts disabled/);
+		return true;
+	});
+	assert.ok(Date.now() - started < 10_000);
 });
