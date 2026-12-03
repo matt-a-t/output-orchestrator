@@ -30,24 +30,27 @@ that return their stop function. A loop that reacts to changes uses `core.watch`
 
 The core runs in `oo server` (`src/server/`), in its own tmux window (`oo-server`), which `oo` starts when none
 is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`):
-they subscribe to the snapshot (sent whole, then patched by key) and send requests: `oo thread`'s ops (`Request`,
-requests.ts) and the board keys' commands (`Command`, `server/commands.ts`). A command runs one of the actions in
-`board/` on a `Board` made for that request: its messages and busy line go back to that client as progress, and a
-question it asks (`ask`) goes to that client over the request's live channel (`server/asker.ts`), the command
-waiting until it's answered. A client declares what it can show (`hello`'s `can`); questions it can't, and those
-still open when it disconnects, are declined. The core's own loops have nobody to ask, so their questions are
-declined with a `say`. `oo thread` falls back to `requests.jsonl` when it can't reach the socket
-(from a container), and writes `state.json` itself when no server runs.
+they subscribe to the snapshot (sent whole, then patched by key) and send requests. Every op a request can name is
+in one table, `OPS` (`server/commands.ts`): `oo thread`'s (`Request`, requests.ts), which go through the core's
+request queue in turn, the board keys' commands (`Command`), and `shutdown`. Each runs on a `Board` made for that
+request (`performOp`): its messages and busy line go back to that client as progress, and a question it asks
+(`ask`) goes to that client over the request's live channel (`server/asker.ts`), the command waiting until it's
+answered. A command's slow steps and forms (claude's drafts, the commit and PR forms, the pop quiz) run on the
+server too, in a `remotePopup` (`server/remotePopup.ts`), sent as `wait`s and `input`s for the client to show; q,
+s and a come back as `signal`s. A client declares what it can show (`hello`'s `can`: `ask`, `edit`); questions and
+forms it can't, and those still open when it disconnects, are declined (opening a PR then offers to open it with
+claude's description instead). The core's own loops have nobody to ask, so their questions are declined with a
+`say`. `oo thread` declares nothing, falls back to `requests.jsonl` when it can't reach the socket (from a
+container), and writes `state.json` itself when no server runs.
 
 The terminal board (`app.tsx`) is a client (`client/board.ts`, `ServerConnection` in `server/client.ts`): it reads
 the snapshot with `board/useCore.ts` and keeps only cursor, filter, search, screens, message and busy. Its keys
 (`board/bindings.ts`) send commands, except the ones whose popups and editors open in the client's own tmux
-(`client/flows.ts`: diffs, comments, the PR viewer), which send what they gave once they close. A command's own
-slow steps and forms (claude's drafts, the commit and PR forms, the pop quiz) run on the server in a `remotePopup`
-and show in the client's tmux popup (`client/popup.ts`), q, s and a going back as signals. `q` quits only the client; `Q` stops the server too. When the server goes away the board waits for it
-and reconnects, and it warns when the server runs another build (`buildId`). Keep React and Ink out of
-`src/core/`, `src/server/` and the `start*` functions (`core/imports.test.ts` checks): the server runs them without
-a terminal.
+(`client/flows.ts`: diffs, comments, the PR viewer), which send what they gave once they close. A command's waits
+and forms show in one tmux popup per request (`client/popup.ts`). `q` quits only the client; `Q` stops the server
+too. When the server goes away the board waits for it and reconnects, and it warns when the server runs another
+build (`buildId`). Keep React and Ink out of `src/core/`, `src/server/` and the `start*` functions
+(`core/imports.test.ts` checks): the server runs them without a terminal.
 
 ## Containers
 

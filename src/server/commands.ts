@@ -1,9 +1,9 @@
-// What the board's keys and screens do, as commands a client sends the server (see protocol.ts). Each runs the
-// same action as the terminal board's key, on a board made for the one request: its messages and busy line go
-// back to the client that sent it, and its questions are asked over the request's live channel (Asker), the
-// command waiting for the answer. Its slow steps and forms (the commit form) go to the client's popup over the
-// same channel (remotePopup). The client's own popups (diffs, the PR viewer) open before it sends the command, with
-// what they gave, e.g. `review`.
+// Every op a client can send the server (see protocol.ts), in one table (OPS): `oo thread`'s requests, the board's
+// keys and screens as commands, and shutdown. Each runs on a board made for its request (performOp): its messages
+// and busy line go back to the client that sent it, and its questions are asked over the request's live channel
+// (Asker), the op waiting for the answer. A command's slow steps and forms (claude's drafts, the commit and PR
+// forms, the pop quiz) go to the client's popup over the same channel (remotePopup). The client's own popups
+// (diffs, comments, the PR viewer) open before it sends the command, with what they gave, e.g. `review`.
 
 import type { BoardCore } from '../core/core.js';
 import { importThread, submitNewThread, type ImportedThread } from '../board/adding.js';

@@ -440,6 +440,9 @@ the form, and a change of under 30 lines (added plus removed) skips it on its ow
 writing or grading, or in the form, cancels the whole move. The thread keeps its last quiz, passed
 or not, and `z` on its card shows it again in the thread's details. Only opening a new PR from the
 board quizzes you: a thread whose PR is already open just pushes, and `oo thread pr` skips it.
+`S` opens a thread's PR without the quiz, with its saved description or claude's as it is, once you
+confirm. claude writes, grades and drafts on the oo server; only the forms open on your screen, so
+quitting the board mid-quiz cancels the move.
 A thread in Local opens its PR from the project's checkout and stays in Local.
 `oo thread pr [--title <title>] [--body-file <path>|-]` does the same from the shell (with the board
 running), skipping vim: it uses the description you pass, or claude's draft if you don't, so a thread's
