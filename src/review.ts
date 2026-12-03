@@ -7,7 +7,7 @@ import { diffArgs, type DiffKind } from './git.js';
 import { checksLabel, mergeLabel, openPrInBrowser, prHost, type PrDetails, type ReviewComment, type ReviewEvent } from './prHost.js';
 import type { Thread } from './state.js';
 import { OO_COMMAND } from './status.js';
-import { commitFormText, parseCommitForm, type CommitForm } from './popupForms.js';
+import { commitFormText, parseCommitForm, type CommitForm } from './formText.js';
 import { lastAssistantText } from './transcripts.js';
 import { viewerShellCommand, type ViewKey } from './viewSpec.js';
 import { clientWidth, CLOSED, confirmPopup, popup, shellQuote, type PopupOptions, type ProgressPopup } from './tmux.js';

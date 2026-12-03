@@ -59,7 +59,7 @@ async function threadOnBranch(t: TestContext, thread: Partial<Thread> = {}) {
 	return { project, send, diff };
 }
 
-test("the step's diff and the thread's, with the stat and claude's last reply, without colour", async t => {
+test("the step's diff and the thread's, with claude's last reply, without colour", async t => {
 	const transcript = join(mkdtempSync(join(tmpdir(), 'oo-transcript-')), 'session.jsonl');
 	writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Done with it.' }] } })}\n`);
 	const { project, diff } = await threadOnBranch(t, { transcriptPath: transcript });
@@ -67,7 +67,7 @@ test("the step's diff and the thread's, with the stat and claude's last reply, w
 
 	const step = await diff('step');
 	assert.ok(!step.empty);
-	assert.match(step.stat, /step\.txt/);
+	assert.match(step.diff, /step\.txt/);
 	assert.match(step.diff, /^\+new$/m);
 	// Only what's uncommitted: the step, not the thread.
 	assert.doesNotMatch(step.diff, /feature\.txt/);
@@ -76,7 +76,7 @@ test("the step's diff and the thread's, with the stat and claude's last reply, w
 
 	const whole = await diff('thread');
 	assert.ok(!whole.empty);
-	assert.match(whole.stat, /feature\.txt/);
+	assert.match(whole.diff, /feature\.txt/);
 	assert.match(whole.diff, /step\.txt/);
 	assert.doesNotMatch(whole.diff, /\x1b\[/);
 });
@@ -100,7 +100,7 @@ test('a diff too big for a phone is cut, and says so', async t => {
 	assert.ok(!big.empty);
 	assert.equal(big.truncated, true);
 	assert.equal(big.diff.length, MAX_DIFF_BYTES);
-	assert.match(big.stat, /big\.txt/);
+	assert.match(big.diff, /big\.txt/);
 });
 
 test('a thread that isn’t there is said so', async t => {

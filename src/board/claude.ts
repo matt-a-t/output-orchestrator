@@ -1,6 +1,7 @@
 // Starting, stopping and waking a thread's claude in its tmux window.
 
 import { existsSync } from 'node:fs';
+import { isStalled } from '../boardRules.js';
 import type { BoardCore } from '../core/core.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { stillWorking, unknownProject } from '../errors.js';
@@ -51,13 +52,9 @@ function askBeforeColdResume(board: Board, thread: Thread, start: (fresh: boolea
 	);
 }
 
-/**
- * Closed while claude was still working, e.g. its window was killed. Still working with no window
- * covers a claude killed too hard to report SessionEnd.
- */
+/** Closed while claude was still working (see isStalled). */
 export function stalled(board: Pick<Board, 'statuses' | 'liveWindows'>, thread: Thread) {
-	const status = board.statuses()[thread.id];
-	return !board.liveWindows().has(threadWindowName(thread.id)) && (status === 'interrupted' || status === 'working');
+	return isStalled(board.liveWindows().has(threadWindowName(thread.id)), board.statuses()[thread.id]);
 }
 
 /**

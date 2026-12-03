@@ -3,7 +3,7 @@
 import type { CommandContext } from '../server/commands.js';
 import type { Reply, ServerRequest } from '../server/wire.js';
 
-export type DiffKind = 'step' | 'thread';
+export type { DiffKind } from '../git.js';
 
 export const go = (hash: string) => {
 	if (location.hash !== hash) location.hash = hash;

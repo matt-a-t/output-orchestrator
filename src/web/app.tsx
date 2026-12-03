@@ -7,15 +7,17 @@ import type { ComponentChildren } from 'preact';
 import type { Snapshot } from '../core/core.js';
 import type { YesNo } from '../server/asker.js';
 import type { Signal, Wait } from '../server/wire.js';
-import type { Column, Thread } from '../state.js';
+import { ALL_COLUMNS, COLUMNS, hidden, type Column } from '../boardRules.js';
+import { resultMessage } from '../errors.js';
+import type { Thread } from '../state.js';
 import type { FormKind } from '../tmux.js';
 import type { ChannelUi, Connection } from './connection.js';
 import { Details } from './details.js';
 import { DiffView } from './diff.js';
-import { EditSheet, FORMS } from './forms.js';
+import { EditSheet } from './forms.js';
 import { go, threadHash, type DiffKind, type Run } from './nav.js';
 import { Notice } from './ui.js';
-import { ALL_COLUMNS, badge, BOARD_COLUMNS, COLUMN_NAMES, marks, nextLine, threadsIn, type Tone } from './model.js';
+import { badge, COLUMN_NAMES, marks, nextLine, threadsIn, toneOf, type Tone } from './model.js';
 
 // Where the page is.
 
@@ -80,40 +82,34 @@ export function createChannel() {
 	let waiting: Waiting | null = null;
 	const listeners = new Set<() => void>();
 	const changed = () => listeners.forEach(l => l());
+	/** Queue a question or form until it's answered: one at a time on screen, in the order they came. */
+	const enqueue = <A, E extends { answer: (answer: A) => void }>(get: () => E[], set: (list: E[]) => void, fields: Omit<E, 'answer'>) =>
+		new Promise<A>(resolve => {
+			const entry = {
+				...fields,
+				answer: (answer: A) => {
+					set(get().filter(e => e !== entry));
+					changed();
+					resolve(answer);
+				},
+			} as E;
+			set([...get(), entry]);
+			changed();
+		});
 	const ui: ChannelUi = {
 		can: ['ask', 'edit'],
 		ask: (question, no) =>
-			new Promise<YesNo>(resolve => {
-				const entry: Asking = {
-					question,
-					no,
-					answer: answer => {
-						asking = asking.filter(a => a !== entry);
-						changed();
-						resolve(answer);
-					},
-				};
-				asking = [...asking, entry];
-				changed();
-			}),
-		// A form the page can't draw yet is closed, as the terminal's q would.
+			enqueue<YesNo, Asking>(
+				() => asking,
+				list => (asking = list),
+				{ question, no },
+			),
 		edit: (title, form, text) =>
-			!FORMS.includes(form)
-				? Promise.resolve(null)
-				: new Promise<string | null>(resolve => {
-						const entry: Editing = {
-							title,
-							form,
-							text,
-							answer: answer => {
-								editing = editing.filter(e => e !== entry);
-								changed();
-								resolve(answer);
-							},
-						};
-						editing = [...editing, entry];
-						changed();
-					}),
+			enqueue<string | null, Editing>(
+				() => editing,
+				list => (editing = list),
+				{ title, form, text },
+			),
 		wait: (wait, signal) => {
 			waiting = wait ? { wait, signal, accept: false } : null;
 			changed();
@@ -166,9 +162,6 @@ function useToasts(connection: Connection) {
 	return { toasts, show, dismiss: (id: number) => setToasts(t => t.filter(x => x.id !== id)) };
 }
 
-/** The tone of a message as the board writes them: ✗ failed, ⚠ a warning. */
-export const toneOf = (text: string): Tone => (text.startsWith('✗') ? 'alert' : text.startsWith('⚠') ? 'waiting' : 'muted');
-
 // Sending a command: its busy line while it runs, and what it said after.
 
 function useRun(connection: Connection, show: (text: string, tone?: Tone) => void) {
@@ -177,7 +170,8 @@ function useRun(connection: Connection, show: (text: string, tone?: Tone) => voi
 		setBusy('…');
 		const reply = await connection.request(request, { context, onProgress: p => p.busy !== undefined && setBusy(p.busy ?? null) });
 		setBusy(null);
-		show(reply.message, reply.ok ? toneOf(reply.message) : 'alert');
+		const message = resultMessage(reply);
+		show(message, toneOf(message));
 		return reply;
 	};
 	return { run, busy };
@@ -257,8 +251,8 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 // The board: tabs for the columns, one column's cards at a time; swipe to the next.
 
 function Board({ snapshot, column, project }: { snapshot: Snapshot; column: Column; project: string | null }) {
-	const [hidden, setHidden] = useState(column === 'ideas' || column === 'archived');
-	const columns: readonly Column[] = hidden ? ALL_COLUMNS : BOARD_COLUMNS;
+	const [showHidden, setShowHidden] = useState(hidden(column));
+	const columns: readonly Column[] = showHidden ? ALL_COLUMNS : COLUMNS;
 	const threads = threadsIn(snapshot, column, project);
 	const swipe = useSwipe(delta => {
 		const at = columns.indexOf(column);
@@ -276,8 +270,8 @@ function Board({ snapshot, column, project }: { snapshot: Snapshot; column: Colu
 						<span class="count">{threadsIn(snapshot, c, project).length}</span>
 					</a>
 				))}
-				<button class="more" onClick={() => setHidden(h => !h)} aria-pressed={hidden}>
-					{hidden ? 'Less' : 'More'}
+				<button class="more" onClick={() => setShowHidden(h => !h)} aria-pressed={showHidden}>
+					{showHidden ? 'Less' : 'More'}
 				</button>
 			</nav>
 			<ul class="cards" {...swipe}>

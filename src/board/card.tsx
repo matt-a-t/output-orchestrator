@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { CLAUDE_MARKS, claudeStateOf, type ClaudeState } from '../boardRules.js';
 import { Box, Text } from 'ink';
 import { mergeLabel, type PrStatus } from '../prHost.js';
 import { PRIORITY_COLORS, PRIORITY_MARKS, type Column, type Project, type Thread } from '../state.js';
@@ -9,21 +10,22 @@ import { formatTokens, LARGE_CONTEXT } from '../transcripts.js';
 /** A mark, its colour and what it means. */
 type LegendEntry = [mark: string, color: string | undefined, meaning: string];
 
-// The status badge for a thread's claude: its window's status while one is open, else whether it can be resumed.
-const CLAUDE_STATES = {
-	working: ['●', 'yellow', 'working'],
-	waiting: ['‖', 'red', 'needs you'],
-	stopped: ['✓', 'green', 'stopped'],
-	open: ['○', 'gray', 'open, no activity yet'],
-	resumable: ['↻', 'gray', 'closed, resumable'],
-	stalled: ['↻', 'red', 'closed mid-work, w wakes it'],
-	none: [' ', undefined, 'not started'],
-} satisfies Record<string, LegendEntry>;
+// The status badge for a thread's claude (boardRules.ts's claudeStateOf picks it), its colour and meaning.
+const CLAUDE_STATES = Object.fromEntries(
+	Object.entries({
+		working: ['yellow', 'working'],
+		waiting: ['red', 'needs you'],
+		stopped: ['green', 'stopped'],
+		open: ['gray', 'open, no activity yet'],
+		resumable: ['gray', 'closed, resumable'],
+		stalled: ['red', 'closed mid-work, w wakes it'],
+		none: [undefined, 'not started'],
+	} satisfies Record<ClaudeState, [string | undefined, string]>).map(([state, [color, meaning]]) => [state, [CLAUDE_MARKS[state as ClaudeState], color, meaning]]),
+) as Record<ClaudeState, LegendEntry>;
 
 /** Its claude's badge, colour and what that means, as the card and the details show it. */
 export function claudeState(live: boolean, status: Status | undefined, resumable: boolean, stalled: boolean): LegendEntry {
-	if (live) return status === 'working' || status === 'waiting' || status === 'stopped' ? CLAUDE_STATES[status] : CLAUDE_STATES.open;
-	return resumable ? (stalled ? CLAUDE_STATES.stalled : CLAUDE_STATES.resumable) : CLAUDE_STATES.none;
+	return CLAUDE_STATES[claudeStateOf(live, status, resumable, stalled)];
 }
 
 export const LEGEND: LegendEntry[] = [

@@ -33,9 +33,8 @@ export function tmuxVersionOk(versionOutput: string, min: readonly [number, numb
 let popupBorders: Promise<boolean> | undefined;
 const popupBordersOk = () => (popupBorders ??= execa('tmux', ['-V']).then(r => tmuxVersionOk(r.stdout, BORDER_TMUX)));
 
-export function threadWindowName(threadId: string): string {
-	return `oo-${threadId}`;
-}
+// Defined where the web page can bundle it too.
+export { threadWindowName } from './boardRules.js';
 
 /** What a thread's window shows in the status bar: its #id and the start of its title. */
 export function threadWindowLabel(thread: { id: string; title: string }): string {

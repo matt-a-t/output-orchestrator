@@ -1,11 +1,11 @@
 // The step's or the thread's diff (the terminal's d and D), with claude's last reply, a file at a time. A step is
 // approved from here: the server stages it, claude drafts the message, and the commit form opens (forms.tsx).
 
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Diffed } from '../server/commands.js';
 import type { Thread } from '../state.js';
 import { Notice } from './ui.js';
-import { parseDiff } from './model.js';
+import { parseDiff, type DiffFile } from './model.js';
 import { go, threadHash, type DiffKind, type Run } from './nav.js';
 
 export function DiffView({ thread: t, kind, run }: { thread: Thread; kind: DiffKind; run: Run }) {
@@ -17,10 +17,14 @@ export function DiffView({ thread: t, kind, run }: { thread: Thread; kind: DiffK
 		setDiffed(reply.ok ? ((reply.data as Diffed | undefined) ?? null) : null);
 	};
 	useEffect(() => void load(), [t.id, kind]);
+	// Parsed and drawn once per diff: the page re-renders on every change to the board, and a diff can be thousands of
+	// lines. Preact doesn't diff an element it's given again unchanged.
+	const files = useMemo(() => (diffed && !diffed.empty ? parseDiff(diffed.diff) : []), [diffed]);
+	const fileList = useMemo(() => <Files files={files} />, [files]);
 
 	const approve = async (withoutChanges = false) => {
 		setApproving(true);
-		const reply = await run({ op: 'approve', thread: t.id, ...(withoutChanges && { withoutChanges }) });
+		const reply = await run({ op: 'approve', thread: t.id, withoutChanges });
 		setApproving(false);
 		if (reply.ok && !/cancelled/i.test(reply.message)) go(threadHash(t.id));
 	};
@@ -28,7 +32,6 @@ export function DiffView({ thread: t, kind, run }: { thread: Thread; kind: DiffK
 	const title = kind === 'step' ? 'Step diff' : 'Thread diff';
 	if (diffed === undefined) return <Notice title={title}>Loading…</Notice>;
 	if (diffed === null) return <Notice title={title}>Couldn’t get the diff.</Notice>;
-	const files = diffed.empty ? [] : parseDiff(diffed.diff);
 	return (
 		<article class="diff-view">
 			<h1>
@@ -48,19 +51,7 @@ export function DiffView({ thread: t, kind, run }: { thread: Thread; kind: DiffK
 						{files.length} file{files.length === 1 ? '' : 's'}
 						{diffed.truncated && ' · cut short: see the rest on the computer'}
 					</p>
-					{files.map(file => (
-						<details class="file" open={files.length <= 8}>
-							<summary>
-								<span class="path">{file.path}</span>
-								<span class="add">+{file.added}</span> <span class="del">−{file.removed}</span>
-							</summary>
-							<pre class="lines">
-								{file.lines.map(line => (
-									<div class={line.kind}>{line.text || ' '}</div>
-								))}
-							</pre>
-						</details>
-					))}
+					{fileList}
 				</>
 			)}
 			<div class="bar">
@@ -81,3 +72,22 @@ export function DiffView({ thread: t, kind, run }: { thread: Thread; kind: DiffK
 		</article>
 	);
 }
+
+/** The diff's files, a file at a time. */
+const Files = ({ files }: { files: DiffFile[] }) => (
+	<>
+		{files.map(file => (
+			<details class="file" open={files.length <= 8}>
+				<summary>
+					<span class="path">{file.path}</span>
+					<span class="add">+{file.added}</span> <span class="del">−{file.removed}</span>
+				</summary>
+				<pre class="lines">
+					{file.lines.map(line => (
+						<div class={line.kind}>{line.text || ' '}</div>
+					))}
+				</pre>
+			</details>
+		))}
+	</>
+);

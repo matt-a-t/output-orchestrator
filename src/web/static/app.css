@@ -490,20 +490,9 @@ pre {
 }
 .buttons button {
 	flex: 1 1 auto;
-	min-height: 44px;
-	padding: 8px 16px;
-	border-radius: 10px;
-	border: 1px solid var(--line);
+}
+.buttons button:not(.primary, .quiet) {
 	background: var(--surface-2);
-}
-.buttons .primary {
-	background: var(--accent);
-	border-color: var(--accent);
-	color: var(--surface);
-	font-weight: 600;
-}
-.buttons .quiet {
-	background: none;
 }
 
 .spinner {
@@ -549,8 +538,14 @@ pre {
 	flex-wrap: wrap;
 	gap: 8px;
 	margin: 16px 0 0;
+	/* A fieldset, to disable its buttons together. */
+	border: none;
+	padding: 0;
+	min-width: 0;
 }
 
+/* Every button on the page, and links drawn as one. */
+.buttons button,
 .actions button,
 .button,
 .bar button,
@@ -567,6 +562,7 @@ pre {
 	text-decoration: none;
 	font-size: 15px;
 }
+.buttons .primary,
 .actions .primary,
 .button.primary,
 .bar .primary,
@@ -576,6 +572,7 @@ pre {
 	color: var(--surface);
 	font-weight: 600;
 }
+.buttons .quiet,
 .actions .quiet {
 	background: none;
 	color: var(--muted);

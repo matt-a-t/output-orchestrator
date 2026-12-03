@@ -63,7 +63,8 @@ waits and forms come to it as sheets (`web/app.tsx`, `web/forms.tsx`); its forms
 terminal's (`src/formText.ts`, pure so the page can bundle it). It's typechecked with its own tsconfig
 (`src/web/tsconfig.json`, DOM types), which `npm run typecheck` runs; the root tsconfig leaves `src/web` out. Keep what
 the page imports from outside `src/web` free of Node APIs (type imports are fine); `web/model.ts` is the page's pure
-logic, tested in Node. A new op the page should offer is a button on a thread's page (`web/details.tsx`) sending it.
+logic, tested in Node. Rules both boards follow (columns, claude's badge, blockers, checkpoints, priority order) are in
+`src/boardRules.ts`, which `state.ts` and `threads.ts` re-export: change them there, not in a copy. A new op the page should offer is a button on a thread's page (`web/details.tsx`) sending it.
 
 ## Containers
 

@@ -8,8 +8,12 @@ import { prHost, prState, retargetPr } from './prHost.js';
 import { runColumnHook, runNewThreadHook, tryHook } from './hooks.js';
 import type { Request, Response } from './requests.js';
 import { requestedTicket } from './tickets.js';
-import { COLUMN_LABELS, hidden, newThreadId, PRIORITIES, UNVERIFIED_SENDER, USER_SENDER, type Column, type Message, type Origin, type Priority, type Project, type State, type Thread, type Todo, type TodoStatus } from './state.js';
+import { COLUMN_LABELS, hidden, newThreadId, UNVERIFIED_SENDER, USER_SENDER, type Column, type Message, type Origin, type Priority, type Project, type State, type Thread, type Todo, type TodoStatus } from './state.js';
 import { killWindow, threadWindowName } from './tmux.js';
+import { blockers, finished, todoProgress } from './boardRules.js';
+
+// Defined where the web page can bundle them too; imported from here as they always were.
+export { blockers, byPriority, nextTodo, planLine, priorityOf, senderLabel, todoProgress, undelivered } from './boardRules.js';
 
 /**
  * Whether the thread's branch is checked out in the project's own checkout: Local, for a project without
@@ -44,19 +48,6 @@ export function inDir(cwd: string, dir: string): boolean {
 	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
-/** A plan's first non-blank line, without markdown's heading marks (a "#61" that starts a heading's text stays). */
-export function planLine(plan: string): string {
-	for (const line of plan.split('\n')) {
-		const text = line.trim().replace(/^#+\s+/, '');
-		if (text) return text;
-	}
-	return '';
-}
-
-/** How many of the todos are done, as `3/7`. */
-export function todoProgress(todos: Todo[]): string {
-	return `${todos.filter(t => t.status === 'done').length}/${todos.length}`;
-}
 
 /** Whether there's a todo list and every item on it is done. */
 export function todosDone(todos: Todo[] = []): boolean {
@@ -72,10 +63,6 @@ export function preMergeDone(todos: Todo[] = []): boolean {
 /** Whether the thread's PR has merged, so its after-merge checkpoints can be worked on. */
 export const merged = (t: Pick<Thread, 'column'>) => t.column === 'followup' || t.column === 'done';
 
-/** The first checkpoint to work on, -1 for none: after-merge ones wait until `isMerged`. */
-export function nextTodo(todos: Todo[], isMerged: boolean): number {
-	return todos.findIndex(t => t.status !== 'done' && (isMerged || !t.afterMerge));
-}
 
 /** The after-merge checkpoints not yet done. */
 export const followUps = (todos: Todo[] = []) => todos.filter(t => t.afterMerge && t.status !== 'done');
@@ -92,10 +79,6 @@ export function replaceTodos(todos: Todo[], items: TodoItem[]): Todo[] {
 	}));
 }
 
-/** The messages not yet put to the thread's claude. */
-export function undelivered(inbox: Message[] = []): Message[] {
-	return inbox.filter(m => !m.delivered);
-}
 
 /** The inbox with its first `count` undelivered messages marked delivered; ones sent since stay waiting. */
 export function markDelivered(inbox: Message[], count: number): Message[] {
@@ -103,10 +86,6 @@ export function markDelivered(inbox: Message[], count: number): Message[] {
 	return inbox.map(m => (!m.delivered && left-- > 0 ? { ...m, delivered: true } : m));
 }
 
-/** Who sent a message, for the user: you, unverified or #id. */
-export function senderLabel(from: string): string {
-	return from === USER_SENDER ? 'you' : from === UNVERIFIED_SENDER ? 'unverified' : `#${from}`;
-}
 
 /** What a thread's claude is told about its messages; one prompt for several. */
 export function messagesPrompt(state: State, messages: Message[]): string {
@@ -153,17 +132,10 @@ export function todoWindow(todos: Todo[], max: number): { start: number; end: nu
 	return { start, end: Math.min(todos.length, start + max) };
 }
 
-/** The thread's priority, normal when it has none. */
-export const priorityOf = (t: Thread): Priority => t.priority ?? 'normal';
 
 /** The patch that gives a thread `priority`: normal is left out. */
 export const withPriority = (priority: Priority): Pick<Thread, 'priority'> => ({ priority: priority === 'normal' ? undefined : priority });
 
-/** The threads in the order a column shows them: high priority first and low last, keeping their order within each. */
-export function byPriority(threads: Thread[]): Thread[] {
-	const rank = (t: Thread) => PRIORITIES.indexOf(priorityOf(t));
-	return threads.toSorted((a, b) => rank(a) - rank(b));
-}
 
 /** Whether the board's `/` search matches the thread, ignoring case; an empty search matches every thread. */
 export function matchesSearch(thread: Thread, query: string): boolean {
@@ -186,15 +158,9 @@ export function addThread(
 	return { state: { ...state, threads: [...state.threads, thread] }, thread };
 }
 
-// Its code is in by Follow-up, so what waited on it can go ahead.
-const finished = (t: Thread) => t.column === 'followup' || t.column === 'done' || t.column === 'archived';
 /** Whether reaching `column` lets what waited on the thread go ahead: it's merged (Follow-up, Done) or archived. */
 export const ends = (column: Column) => column === 'followup' || column === 'done' || column === 'archived';
 
-/** The threads `thread` still waits on: ones in its blockedBy that exist and aren't merged or archived. */
-export function blockers(state: State, thread: Thread): Thread[] {
-	return (thread.blockedBy ?? []).flatMap(id => state.threads.find(t => t.id === id && !finished(t)) ?? []);
-}
 
 /** Why `thread` can't be blocked by `blocker`, if it can't. */
 export function blockProblem(state: State, thread: Thread, blocker: Thread): string | undefined {

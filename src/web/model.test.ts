@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Snapshot } from '../core/core.js';
 import type { Thread } from '../state.js';
-import { badge, blockersOf, currentTodo, marks, neighbours, nextLine, parseDiff, planLine, remoteUrl, threadsIn } from './model.js';
+import { blockers, shownTodo } from '../boardRules.js';
+import { badge, marks, neighbours, nextLine, parseDiff, remoteUrl, threadsIn, toneOf } from './model.js';
 
 const thread = (id: string, more: Partial<Thread> = {}): Thread => ({ id, title: `t${id}`, plan: '', project: 'p', column: 'active', createdAt: '', updatedAt: '', ...more });
 
@@ -47,7 +48,7 @@ test("a card's marks: review, blockers, conflicts, messages, its job and Local",
 	// Its changes aren't flagged while claude's still making them.
 	const working = { ...s, liveWindows: new Set(['oo-1']), statuses: { '1': 'working' as const } };
 	assert.ok(!marks(working, t).some(m => m.text === '±'));
-	assert.deepEqual(blockersOf([t, blocker, done], t), [blocker]);
+	assert.deepEqual(blockers(s.state, t), [blocker]);
 });
 
 test("a card's second line: checkpoints done and the current one, or the plan's first line", () => {
@@ -58,16 +59,17 @@ test("a card's second line: checkpoints done and the current one, or the plan's 
 	];
 	// The one waiting for review comes before the one to do next.
 	assert.equal(nextLine(thread('1', { todos })), '1/3 ● Three');
-	assert.equal(currentTodo([{ subject: 'a', status: 'done' }, { subject: 'b', status: 'pending', afterMerge: true }]), -1);
+	assert.equal(shownTodo([{ subject: 'a', status: 'done' }, { subject: 'b', status: 'pending', afterMerge: true }]), -1);
 	assert.equal(nextLine(thread('1', { plan: '# Phase 3\n\nThe rest' })), 'Phase 3');
-	assert.equal(planLine('\n\n## \n  Text  '), 'Text');
+	// A "#61" that starts the plan is the ticket, not a heading (boardRules.ts's planLine, as the terminal's card).
+	assert.equal(nextLine(thread('1', { plan: '\n\n#61 Rework it' })), '#61 Rework it');
 });
 
-test('the threads of a column, of one project if picked, in board order', () => {
-	const threads = [thread('1'), thread('2', { project: 'q' }), thread('3', { column: 'pr' }), thread('4')];
+test('the threads of a column, of one project if picked, in board order: high priority first, low last', () => {
+	const threads = [thread('1', { priority: 'low' }), thread('2', { project: 'q' }), thread('3', { column: 'pr' }), thread('4', { priority: 'high' })];
 	assert.deepEqual(
 		threadsIn(snapshot(threads), 'active', null).map(t => t.id),
-		['1', '2', '4'],
+		['4', '2', '1'],
 	);
 	assert.deepEqual(
 		threadsIn(snapshot(threads), 'active', 'q').map(t => t.id),
@@ -122,4 +124,22 @@ test('← and → move along the board; Done is the end, and the hidden columns 
 	assert.deepEqual(neighbours('polish'), { left: 'active', right: 'pr' });
 	assert.deepEqual(neighbours('done'), { left: 'followup', right: undefined });
 	assert.deepEqual(neighbours('archived'), {});
+});
+
+test("a status line's tone, as the terminal colours it", () => {
+	assert.deepEqual(
+		['✗ failed', '⚠ refused', 'Moved #1'].map(toneOf),
+		['alert', 'waiting', 'ok'],
+	);
+});
+
+test("a git-quoted path, and one with \" b/\" in it, keep their names", () => {
+	const diff = ['diff --git "a/sp ace\\t.txt" "b/sp ace\\t.txt"', '--- "a/sp ace\\t.txt"', '+++ "b/sp ace\\t.txt"', '@@ -1 +1 @@', '-a', '+b', 'diff --git a/x b/y b/x b/y', '--- a/x b/y', '+++ b/x b/y', '@@ -1 +1 @@', '+c', ''].join('\n');
+	assert.deepEqual(
+		parseDiff(diff).map(f => [f.path, f.added, f.removed]),
+		[
+			['sp ace\t.txt', 1, 1],
+			['x b/y', 1, 0],
+		],
+	);
 });

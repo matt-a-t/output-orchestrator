@@ -4,6 +4,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execa } from 'execa';
 import { BoardCore } from '../core/core.js';
+import { errorMessage } from '../errors.js';
 import { boardRunning, claimBoard } from '../requests.js';
 import { DATA_DIR } from '../state.js';
 import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from '../status.js';
@@ -68,7 +69,7 @@ async function runServer(dir: string): Promise<number> {
 	if (port) {
 		webToken(dir);
 		web = await startWeb(server.hub, { port, token: () => webToken(dir) }).catch((err: unknown) => {
-			log(`the web page isn't served: ${err instanceof Error ? err.message : String(err)}`);
+			log(`the web page isn't served: ${errorMessage(err)}`);
 			return undefined;
 		});
 		if (web) log(`serving the web page on http://127.0.0.1:${web.port} (oo web for its link)`);

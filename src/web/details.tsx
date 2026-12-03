@@ -2,15 +2,16 @@
 // buttons), a message for its claude, its checkpoints, messages and plan.
 
 import { useState } from 'preact/hooks';
+import { senderLabel, shownTodo, TODO_MARKS, todoProgress, undelivered } from '../boardRules.js';
 import type { Snapshot } from '../core/core.js';
 import type { Thread } from '../state.js';
 import { threadHash, type Run } from './nav.js';
-import { badge, claudeOpen, COLUMN_NAMES, currentTodo, neighbours, remoteUrl, TODO_MARKS, undelivered } from './model.js';
+import { badge, claudeOpen, claudeWorking, COLUMN_NAMES, hasConflicts, neighbours, remoteUrl } from './model.js';
 
 export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thread; run: Run }) {
 	const b = badge(snapshot, t);
 	const todos = t.todos ?? [];
-	const current = currentTodo(todos);
+	const current = shownTodo(todos);
 	const inbox = t.inbox ?? [];
 	const waiting = undelivered(inbox).length;
 	const merge = snapshot.merge[t.id];
@@ -36,7 +37,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 				{t.pr && (
 					<a href={t.pr.url} target="_blank" rel="noreferrer">
 						PR #{t.pr.number}
-						{merge ? ` · ${merge.state.toLowerCase()}${merge.mergeable === 'CONFLICTING' ? ', conflicts' : ''}` : ''}
+						{merge ? ` · ${merge.state.toLowerCase()}${hasConflicts(merge) ? ', conflicts' : ''}` : ''}
 					</a>
 				)}
 			</p>
@@ -48,7 +49,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 			{todos.length > 0 && (
 				<section>
 					<h2>
-						Checkpoints <span class="count">{todos.filter(x => x.status === 'done').length}/{todos.length}</span>
+						Checkpoints <span class="count">{todoProgress(todos)}</span>
 					</h2>
 					<ol class="todos">
 						{todos.map((todo, i) => (
@@ -73,7 +74,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 						{[...inbox].reverse().map(m => (
 							<li class={m.delivered ? 'delivered' : ''}>
 								<div class="from">
-									{m.from === 'user' ? 'You' : m.from === 'unverified' ? 'Unverified' : `#${m.from}`} · {new Date(m.ts).toLocaleString()}
+									{senderLabel(m.from)} · {new Date(m.ts).toLocaleString()}
 									{!m.delivered && ' · waiting'}
 								</div>
 								<div class="text">{m.text}</div>
@@ -96,7 +97,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 /** What the terminal's keys do on a thread, as the buttons that make sense for where it is. */
 function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thread; run: Run }) {
 	const { left, right } = neighbours(t.column);
-	const working = claudeOpen(snapshot, t) && snapshot.statuses[t.id] === 'working';
+	const working = claudeWorking(snapshot, t);
 	const todos = t.todos ?? [];
 	const toReview = snapshot.unreviewed.has(t.id) || todos.some(x => x.status === 'review');
 	const finished = t.column === 'done' || t.column === 'archived';
@@ -106,48 +107,43 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 	const mergeable = merge?.state === 'OPEN' && merge.mergeable === 'MERGEABLE' && merge.mergeStateStatus === 'CLEAN';
 	const send = (request: Parameters<Run>[0]) => () => void run(request);
 	return (
-		<section class="actions" aria-label="Actions">
+		// Disabled, every button in it, while the thread's busy in the background.
+		<fieldset class="actions" aria-label="Actions" disabled={busy}>
 			{toReview && (
 				<a class="button primary" href={`${threadHash(t.id)}/diff/step`}>
 					Review the step
 				</a>
 			)}
 			{!finished && !working && (
-				<button disabled={busy} onClick={send({ op: 'wake', thread: t.id })}>
+				<button onClick={send({ op: 'wake', thread: t.id })}>
 					Wake claude
 				</button>
 			)}
 			{t.branch && <a class="button" href={`${threadHash(t.id)}/diff/thread`}>Thread diff</a>}
 			{left && (
-				<button disabled={busy} onClick={send({ op: 'moveColumn', thread: t.id, delta: -1 })}>
+				<button onClick={send({ op: 'moveColumn', thread: t.id, delta: -1 })}>
 					‹ {COLUMN_NAMES[left]}
 				</button>
 			)}
-			{right && right !== 'pr' && (
-				<button disabled={busy} onClick={send({ op: 'moveColumn', thread: t.id, delta: 1 })}>
-					{COLUMN_NAMES[right]} ›
+			{/* Into PR opens (or pushes to) its PR: the pop quiz, then its description to edit. */}
+			{right && (
+				<button class={right === 'pr' ? 'primary' : ''} onClick={send({ op: 'moveColumn', thread: t.id, delta: 1 })}>
+					{right !== 'pr' ? COLUMN_NAMES[right] : t.pr ? 'Push to the PR' : 'Open the PR'} ›
 				</button>
 			)}
-			{right === 'pr' && (
-				<>
-					<button class="primary" disabled={busy} onClick={send({ op: 'openPr', thread: t.id })} title="The pop quiz, then the PR's description to edit">
-						{t.pr ? 'Push to the PR ›' : 'Open the PR ›'}
-					</button>
-					{!t.pr && (
-						<button disabled={busy} onClick={send({ op: 'openPr', thread: t.id, skipQuiz: true })} title="With the saved or claude's description, unedited">
-							Open it without the quiz
-						</button>
-					)}
-				</>
+			{right === 'pr' && !t.pr && (
+				<button onClick={send({ op: 'openPr', thread: t.id, skipQuiz: true })} title="With the saved or claude's description, unedited">
+					Open it without the quiz
+				</button>
 			)}
 			{t.column === 'pr' && t.pr && (
 				<>
-					<button disabled={busy} onClick={send({ op: 'openPr', thread: t.id })} title="Push the branch to its PR">
+					<button onClick={send({ op: 'openPr', thread: t.id })} title="Push the branch to its PR">
 						Push
 					</button>
 					<button
 						class={mergeable ? 'primary' : ''}
-						disabled={busy || merge?.mergeable === 'CONFLICTING'}
+						disabled={hasConflicts(merge)}
 						onClick={() => confirm(`Merge PR #${t.pr!.number}, ${t.title}?`) && void run({ op: 'merge', thread: t.id })}
 					>
 						Merge
@@ -155,29 +151,29 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 				</>
 			)}
 			{!finished && t.column !== 'ideas' && (
-				<button disabled={busy} onClick={send({ op: 'toggleLocal', thread: t.id })}>
+				<button onClick={send({ op: 'toggleLocal', thread: t.id })}>
 					{t.local ? 'Leave Local' : 'Local'}
 				</button>
 			)}
 			{t.branch && !finished && (
-				<button class={t.rebaseFrom ? 'primary' : ''} disabled={busy} onClick={send({ op: 'rebase', thread: t.id })}>
+				<button class={t.rebaseFrom ? 'primary' : ''} onClick={send({ op: 'rebase', thread: t.id })}>
 					Rebase
 				</button>
 			)}
-			<button disabled={busy} onClick={send({ op: 'open', thread: t.id })} title="Open its claude's window on the computer">
+			<button onClick={send({ op: 'open', thread: t.id })} title="Open its claude's window on the computer">
 				Open in tmux
 			</button>
 			{(t.column === 'pr' || t.column === 'followup') && (
-				<button disabled={busy} onClick={send({ op: 'finish', thread: t.id })}>
+				<button onClick={send({ op: 'finish', thread: t.id })}>
 					Done
 				</button>
 			)}
 			{t.column !== 'archived' && (
-				<button class="quiet" disabled={busy} onClick={send({ op: 'archive', thread: t.id })}>
+				<button class="quiet" onClick={send({ op: 'archive', thread: t.id })}>
 					Archive
 				</button>
 			)}
-		</section>
+		</fieldset>
 	);
 }
 

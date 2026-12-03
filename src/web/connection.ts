@@ -75,8 +75,7 @@ export class Connection {
 		ws.onclose = () => {
 			if (this.#ws !== ws) return;
 			this.#ws = undefined;
-			for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: LOST });
-			this.#waiting.clear();
+			this.#failWaiting();
 			this.ui.wait(null, () => {});
 			if (opened) return this.#retryLater();
 			// Refused before it opened: signed out (the token was rotated), or oo isn't running.
@@ -92,8 +91,7 @@ export class Connection {
 		const ws = this.#ws;
 		this.#ws = undefined;
 		ws?.close();
-		for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: LOST });
-		this.#waiting.clear();
+		this.#failWaiting();
 		this.#setState('closed');
 	}
 
@@ -115,6 +113,12 @@ export class Connection {
 	onSay(listener: (message: string) => void): () => void {
 		this.#sayListeners.add(listener);
 		return () => void this.#sayListeners.delete(listener);
+	}
+
+	/** The requests still waiting can't be answered now: they get LOST. */
+	#failWaiting() {
+		for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: LOST });
+		this.#waiting.clear();
 	}
 
 	#retryLater() {
