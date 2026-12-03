@@ -1,6 +1,6 @@
 // Reviewing a thread's changes: diffs, comments, approving a step, and rebasing it on main.
 
-import { COMMIT_FORM, type CommitForm } from '../commitForm.js';
+import { COMMIT_FORM, type CommitForm } from '../popupForms.js';
 import { errorMessage, stillWorking } from '../errors.js';
 import { commit, currentRef, forcePushBranch, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
 import { reviewDiff, showDiff, writeCommit } from '../review.js';
