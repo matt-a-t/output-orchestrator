@@ -1,17 +1,14 @@
 #!/usr/bin/env node
 import { basename, resolve } from 'node:path';
 import { execa } from 'execa';
-import { render } from 'ink';
-import { App } from './app.js';
 import { BoardCore } from './core/core.js';
 import { claimBoard } from './requests.js';
+import { SERVER_USAGE, serverCommand } from './server/command.js';
+import { listening, startServer } from './server/server.js';
+import { socketFile } from './server/protocol.js';
 import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isHome, isRepo, loadState, projectProblem, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
-import { mouseStdin, reportMouse } from './mouse.js';
-import { commitFormCommand } from './commitForm.js';
-import { quizFormCommand } from './quizForm.js';
 import { deltaCommand, noStyling } from './delta.js';
-import { viewCommand } from './viewer.js';
 import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from './status.js';
 import { forThread, shellKey, threadShell } from './container.js';
 import { openShellTab } from './shell.js';
@@ -38,6 +35,7 @@ const USAGE = `usage:
   oo project rm <name>
   oo shell <id> [--here]      a shell on the thread's worktree in a new terminal tab (--here: in this one)
   oo delta                    set up delta's diff styling (shows what it adds first)
+${SERVER_USAGE}
 ${THREAD_USAGE}`;
 
 function projectCommand(args: string[]): number {
@@ -171,12 +169,15 @@ if (cmd === 'project') {
 	process.exit(await shellCommand(args));
 } else if (cmd === 'delta') {
 	process.exit(await deltaCommand());
+} else if (cmd === 'server') {
+	process.exit(await serverCommand(args));
+	// Ink and React are loaded only by what draws with them, so `oo server` and `oo thread` run without.
 } else if (cmd === 'view') {
-	process.exit(await viewCommand(args));
+	process.exit(await (await import('./viewer.js')).viewCommand(args));
 } else if (cmd === 'commit-form') {
-	process.exit(await commitFormCommand(args));
+	process.exit(await (await import('./commitForm.js')).commitFormCommand(args));
 } else if (cmd === 'quiz-form') {
-	process.exit(await quizFormCommand(args));
+	process.exit(await (await import('./quizForm.js')).quizFormCommand(args));
 } else if (cmd) {
 	console.error(USAGE);
 	process.exit(1);
@@ -188,6 +189,11 @@ if (cmd === 'project') {
 		process.exit(await attachBoard([process.execPath, ...process.execArgv, process.argv[1]!]));
 	}
 	if (await selectExistingBoard()) process.exit(0);
+	// Until the terminal board is a client of it, the two can't run at once: both would own state.json.
+	if (await listening(socketFile())) {
+		console.error('oo: an oo server is running; stop it (oo server stop) to open the board');
+		process.exit(1);
+	}
 	await renameCurrentWindow(BOARD_WINDOW);
 	await labelWindow(BOARD_WINDOW, BOARD_LABEL);
 	// Not just `oo`, so the keys don't depend on it being on tmux's PATH.
@@ -197,12 +203,10 @@ if (cmd === 'project') {
 	writeOoSkill();
 	claimBoard();
 	const core = new BoardCore();
-	// Rewrite only the lines that changed: redrawing the whole full-screen frame on each keystroke flashes.
-	const ink = render(<App core={core} />, { stdin: mouseStdin(), incrementalRendering: true });
-	reportMouse();
-	// After the first paint: the first statuses poll reads the whole events file.
-	setImmediate(() => core.start());
-	await ink.waitUntilExit();
+	// `oo thread` reaches the board through its socket.
+	const server = await startServer(core);
+	await (await import('./boardMain.js')).runBoard(core);
+	await server.close();
 	// Stops the polls and loops, saving changes made in the last tick before quitting.
 	core.stop();
 }

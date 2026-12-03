@@ -42,7 +42,8 @@ function reachable(entry: string): Map<string, string[]> {
 
 const ui = (module: string) => module.endsWith('.tsx') || /^(ink|react)(\/|$)/.test(module);
 
-for (const entry of ['core/core.ts', 'core/polls.ts']) {
+// `oo` itself loads the terminal board lazily, so `oo server` and `oo thread` run without Ink too.
+for (const entry of ['core/core.ts', 'core/polls.ts', 'server/server.ts', 'server/command.ts', 'cli.ts']) {
 	test(`${entry} loads no Ink or React, so a server can run it without a terminal`, () => {
 		const offending = [...reachable(join(SRC, entry))].filter(([module]) => ui(module));
 		assert.deepEqual(

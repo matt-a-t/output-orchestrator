@@ -44,6 +44,7 @@ const BOARD_DATA = [
 	'setMerge',
 	'pendingLocal',
 	'jobs',
+	'ports',
 	'startJob',
 ] as const satisfies readonly (keyof BoardCore)[];
 

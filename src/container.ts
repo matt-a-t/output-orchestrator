@@ -304,8 +304,29 @@ async function inUse(name: string): Promise<boolean> {
 	});
 }
 
-/** Each container's published ports as ensureContainer last found them: read when it starts, never polled. */
-export const knownPorts = new Map<string, Map<number, number>>();
+/**
+ * Each container's published ports as ensureContainer last found them: read when it starts, never polled.
+ * Changes are passed to `onPortsChange`'s listeners (the board's core, which puts them in its snapshot).
+ */
+export const knownPorts = new (class extends Map<string, Map<number, number>> {
+	readonly listeners = new Set<() => void>();
+	override set(name: string, ports: Map<number, number>) {
+		super.set(name, ports);
+		for (const listener of this.listeners ?? []) listener();
+		return this;
+	}
+	override delete(name: string) {
+		const had = super.delete(name);
+		if (had) for (const listener of this.listeners) listener();
+		return had;
+	}
+})();
+
+/** Call `listener` whenever a container's known ports change, until the returned function is called. */
+export function onPortsChange(listener: () => void): () => void {
+	knownPorts.listeners.add(listener);
+	return () => void knownPorts.listeners.delete(listener);
+}
 
 /** The project, if its threads run in containers. */
 export const containerProject = (project: Project | undefined): ContainerProject | undefined => (project?.container ? (project as ContainerProject) : undefined);
@@ -379,7 +400,7 @@ export async function removeContainer(name: string): Promise<void> {
 }
 
 /** A thread's published ports for its card and `oo thread show`, e.g. `3000→49153 5173→49155`; empty with none. */
-export function portsText(ports: Map<number, number> | undefined): string {
+export function portsText(ports: ReadonlyMap<number, number> | undefined): string {
 	return [...(ports ?? [])].map(([inside, host]) => `${inside}→${host}`).join(' ');
 }
 

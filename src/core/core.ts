@@ -5,13 +5,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { boardOn, type Board, type BoardUi } from '../board/board.js';
 import { sweepContainers } from '../board/containers.js';
+import { knownPorts, onPortsChange } from '../container.js';
 import { startFreshStarts } from '../board/claude.js';
 import { startIdleClose } from '../board/idle.js';
 import { jobTracker, type Job, type Jobs } from '../board/jobs.js';
 import { startPendingLocal } from '../board/local.js';
 import { startMessageDelivery } from '../board/messages.js';
-import { startRequests } from '../board/requests.js';
+import { requestQueue, startRequests } from '../board/requests.js';
 import type { RunStatus } from '../commands.js';
+import type { Request, Response } from '../requests.js';
 import type { PrStatus } from '../prHost.js';
 import { COLUMNS, DATA_DIR, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
@@ -42,6 +44,8 @@ export type Snapshot = {
 	merge: Record<string, PrStatus>;
 	/** What each thread is doing in the background (see jobs.ts), by thread id. */
 	jobs: ReadonlyMap<string, Job>;
+	/** Each thread container's published ports (container port → host port), by container name, as last found. */
+	ports: ReadonlyMap<string, ReadonlyMap<number, number>>;
 };
 
 /** The parts of the snapshot that aren't saved, which the polls keep current. */
@@ -98,6 +102,8 @@ export class BoardCore {
 	};
 	/** The board the core's loops act on. */
 	readonly board: Board;
+	/** Apply an `oo thread …` request, after those before it (see requestQueue). */
+	readonly request: (request: Request) => Promise<Response>;
 
 	/** The board kept in `dir`, with its home project at `home` (DATA_DIR and ~, unless a test gives its own). */
 	constructor(dir = DATA_DIR, { home = homedir() } = {}) {
@@ -106,10 +112,11 @@ export class BoardCore {
 		this.file = join(dir, 'state.json');
 		this.eventsFile = join(dir, 'events.jsonl');
 		this.#state = loadState(this.file, home);
-		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map() };
+		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map(), ports: new Map(knownPorts) };
 		this.recheck = unreviewedChecker(this);
 		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
 		this.board = boardOn(this, this.ui);
+		this.request = requestQueue(this);
 		// As loaded, with anything loading fills in (the home project), like every later change.
 		this.#scheduleSave();
 	}
@@ -130,6 +137,7 @@ export class BoardCore {
 			startMessageDelivery(this),
 			startFreshStarts(this),
 			startPendingLocal(this),
+			onPortsChange(() => this.#changed({ ports: new Map(knownPorts) })),
 		];
 	}
 
@@ -152,6 +160,7 @@ export class BoardCore {
 	unreviewed = (): Set<string> => this.#snapshot.unreviewed;
 	merge = (): Record<string, PrStatus> => this.#snapshot.merge;
 	jobs = (): ReadonlyMap<string, Job> => this.#snapshot.jobs;
+	ports = (): ReadonlyMap<string, ReadonlyMap<number, number>> => this.#snapshot.ports;
 
 	/**
 	 * Run fn in the background as the thread's job, refused (with a message) while it has one; see jobTracker.

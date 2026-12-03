@@ -30,7 +30,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "dev": "tsx src/cli.tsx",
+    "dev": "tsx src/cli.ts",
     "build": "tsc && chmod +x dist/cli.js",
     "clean-build": "rm -rf dist && npm run build",
     "typecheck": "tsc --noEmit",

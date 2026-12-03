@@ -9,7 +9,7 @@ import { threadWindowName } from '../tmux.js';
 import type { Board } from './board.js';
 import { Card, cardHeight, cardLines, LIST_TOP, FOCUS_MIN, FOCUS_WEIGHT, LOCAL_BORDER_LINES, MIN_COLUMN_WIDTH, staleAge, rowLines as rowLinesOf } from './card.js';
 import { threadRunning } from '../commands.js';
-import { containerName, knownPorts, portsText } from '../container.js';
+import { containerName, portsText } from '../container.js';
 import { blockers } from '../threads.js';
 import { cacheLeft, contextUse, shortDuration } from '../transcripts.js';
 import { openThread, resumeId, stalled } from './claude.js';
@@ -215,7 +215,7 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 										job={jobs.get(t.id)?.label}
 										blockers={blockers(board.state(), t)}
 										running={(p => !!p && threadRunning(board.runs(), p, t))(board.project(t.project))}
-										ports={portsText(knownPorts.get(containerName(t)))}
+										ports={portsText(board.ports().get(containerName(t)))}
 										{...contextProps(t, now)}
 										age={cardHeight(t.column) > 1 ? staleAge(t.updatedAt, now) : undefined}
 										last={start + i === end - 1}

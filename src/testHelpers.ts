@@ -80,6 +80,7 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		pendingLocal: new Map(),
 		jobs,
 		startJob,
+		ports: () => new Map(),
 	};
 	const ui: BoardUi = {
 		setMessage: say,

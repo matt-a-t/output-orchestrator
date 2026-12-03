@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { Box, Text, useInput, useWindowSize, type Key } from 'ink';
-import { containerName, knownPorts, portsText } from '../container.js';
+import { containerName, portsText } from '../container.js';
 import { editPlan } from '../editor.js';
 import { errorMessage, messageColor } from '../errors.js';
 import { EDITING_HELP, FIELD_HELP, FieldText } from '../fieldText.js';
@@ -279,7 +279,7 @@ function Overview({ board, state, thread: t, draft, field, edit, merge }: { boar
 	const byId = (id: string) => state.threads.find(x => x.id === id);
 	const waits = blockers(state, t);
 	const stacked = t.stackedOn ? byId(t.stackedOn) : undefined;
-	const ports = portsText(knownPorts.get(containerName(t)));
+	const ports = portsText(board.ports().get(containerName(t)));
 	const now = Date.now();
 	const rows = (
 		[

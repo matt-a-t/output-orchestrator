@@ -66,32 +66,38 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 	}
 }
 
-/** Apply `oo thread …` requests (see requests.ts), one at a time, until the returned function is called. */
-export function startRequests(core: BoardCore): () => void {
-	const { board } = core;
-	const reader = new RequestReader(core.dir);
+/**
+ * How the core applies `oo thread …` requests, from the socket or requests.jsonl: one at a time, in the order
+ * they came, each saying how it went on the clients' message line.
+ */
+export function requestQueue(core: Pick<BoardCore, 'board'>): (request: Request) => Promise<Response> {
 	let queue = Promise.resolve();
+	return request => {
+		const handled = queue.then(async () => {
+			const { board } = core;
+			const answer =
+				request.op === 'local'
+					? localRequest(board, request)
+					: request.op === 'pr'
+						? prRequest(board, request)
+						: request.op === 'send'
+							? messageRequest(board, request)
+							: applyRequest(board.store, request);
+			const response = await answer.catch((err): Response => ({ id: request.id, ok: false, message: errorMessage(err) }));
+			board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
+			await board.refreshWindows().catch(() => {});
+			return response;
+		});
+		queue = handled.then(() => {});
+		return handled;
+	};
+}
+
+/** Apply the requests `oo thread` appends to requests.jsonl (see requests.ts), until the returned function is called. */
+export function startRequests(core: BoardCore): () => void {
+	const reader = new RequestReader(core.dir);
 	const poll = () => {
-		for (const request of reader.read()) {
-			queue = queue.then(async () => {
-				const handled =
-					request.op === 'local'
-						? localRequest(board, request)
-						: request.op === 'pr'
-							? prRequest(board, request)
-							: request.op === 'send'
-								? messageRequest(board, request)
-								: applyRequest(board.store, request);
-				const response = await handled.catch(err => ({
-					id: request.id,
-					ok: false,
-					message: errorMessage(err),
-				}));
-				respond(response, core.dir);
-				board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
-				await board.refreshWindows();
-			});
-		}
+		for (const request of reader.read()) void core.request(request).then(response => respond(response, core.dir));
 	};
 	poll();
 	// A timer, not watchFile: watchFile takes its first stat later, so a request written in between was never seen.
