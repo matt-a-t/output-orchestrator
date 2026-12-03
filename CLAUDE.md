@@ -29,8 +29,10 @@ them (requests, idle close, message delivery, fresh starts, pending Local in `bo
 that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
 
 The core runs in `oo server` (`src/server/`), in its own tmux window (`oo-server`), which `oo` starts when none
-is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`):
-they subscribe to the snapshot (sent whole, then patched by key) and send requests. Every op a request can name is
+is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`),
+or the same messages over a WebSocket (`server/web.ts`, below). The messages and the snapshot's wire form are in
+`server/wire.ts`, which imports types only so the web page can bundle it; `server/hub.ts` is what both transports
+attach their peers to. They subscribe to the snapshot (sent whole, then patched by key) and send requests. Every op a request can name is
 in one table, `OPS` (`server/commands.ts`): `oo thread`'s (`Request`, requests.ts), which go through the core's
 request queue in turn, the board keys' commands (`Command`), and `shutdown`. Each runs on a `Board` made for that
 request (`performOp`): its messages and busy line go back to that client as progress, and a question it asks
@@ -51,6 +53,17 @@ and forms show in one tmux popup per request (`client/popup.ts`). `q` quits only
 too. When the server goes away the board waits for it and reconnects, and it warns when the server runs another
 build (`buildId`). Keep React and Ink out of `src/core/`, `src/server/` and the `start*` functions
 (`core/imports.test.ts` checks): the server runs them without a terminal.
+
+The web page (`src/web/`, Preact, bundled by `scripts/build-web.mjs` into `dist/web`) is the other client, for the
+phone. `oo server` serves it on 127.0.0.1 (`OO_WEB_PORT`, 7420 by default; `0` turns it off), with its WebSocket on
+`/ws`; `tailscale serve` is what reaches it from the phone, and `oo web` prints the links. Every request needs the
+token in `DATA_DIR/web-token` (`server/webToken.ts`), from `?token=` once and then the cookie it sets, and the
+WebSocket also checks the Origin. The page (`web/connection.ts`) declares `ask` and `edit`, so a command's questions,
+waits and forms come to it as sheets (`web/app.tsx`, `web/forms.tsx`); its forms read and write the same text as the
+terminal's (`src/formText.ts`, pure so the page can bundle it). It's typechecked with its own tsconfig
+(`src/web/tsconfig.json`, DOM types), which `npm run typecheck` runs; the root tsconfig leaves `src/web` out. Keep what
+the page imports from outside `src/web` free of Node APIs (type imports are fine); `web/model.ts` is the page's pure
+logic, tested in Node. A new op the page should offer is a button on a thread's page (`web/details.tsx`) sending it.
 
 ## Containers
 

@@ -21,6 +21,8 @@ Works on macOS, Linux and WSL.
 | [delta](https://github.com/dandavison/delta) | | reviewing diffs (`d`, `D`, `v`) | `brew install git-delta` / `apt install git-delta` |
 | vim | | commenting on diffs (`c`) | usually already there |
 | [Docker](https://docs.docker.com/engine/install/) | | only for projects whose threads run in containers (see [Containers](#containers)) | [docs.docker.com](https://docs.docker.com/engine/install/) |
+| [Tailscale](https://tailscale.com/download) | | only for the board on your phone (see [From your phone](#from-your-phone)) | [tailscale.com/download](https://tailscale.com/download) |
+| qrencode | | optional: `oo web` prints the phone's link as a QR code | `brew install qrencode` / `apt install qrencode` |
 
 `oo` checks for these when it starts. It won't start without tmux, git and claude, and it warns
 about the rest, which only some actions need.
@@ -543,6 +545,49 @@ thread's claude, where the thread id defaults to that thread. Run `oo help` to s
 claude learns these commands from an `oo` skill that the board installs (see below), so you can
 ask a thread's claude to file follow-up work as a new thread, or to tell another thread about a change.
 
+### From your phone
+
+The oo server also serves the board as a web page, made for a phone: the columns and their cards, a
+thread's details, checkpoints, messages and plan, and most of what the board's keys do. From a thread's page you can:
+
+- wake its claude, send it a message (pasted in, or waking it), or open its window on the computer;
+- move it between columns, put it in Local or bring it back, rebase it, finish or archive it;
+- review the step's diff, with claude's last reply, and approve it: claude drafts the commit message, and you
+  edit it in the page's commit form, as with `d` and `a`;
+- look through the thread's whole diff;
+- open its PR, with the pop quiz and the PR form in the page (or without the quiz), push to it and merge it;
+- open its claude in the Claude app, if Remote Control is on for it (see below).
+
+Questions the board would ask (are you sure, the forms, claude's drafts while they're written) come to the page
+that asked, as sheets. Diff comments (`c`), the PR viewer and reviews (`v`), new threads and the projects screen
+are still the terminal's.
+
+The page is on `http://127.0.0.1:7420` on the computer only (`OO_WEB_PORT` picks another port, and `0` turns it
+off), and only with its token. To reach it from your phone, put the computer and the phone on the same
+[tailnet](https://tailscale.com/download) and let Tailscale serve it over HTTPS:
+
+```bash
+tailscale serve --bg 7420   # once: https://<this machine>.<tailnet>.ts.net to this port, on your tailnet only
+oo web                      # the links, with the token, and a QR code to scan with the phone
+```
+
+Opening the link once signs that browser in with a cookie (for a year), so the token isn't in the address after that. Add
+the page to your home screen to open it like an app. `oo web rotate` makes a new token, which signs out every
+browser that has the old one: open the new link on each again. The token is in
+`~/.local/share/output-orchestrator/web-token`, readable only by you; anyone with it can do what the board does.
+Tailscale serve keeps the page on your tailnet; don't use `tailscale funnel`, which puts it on the internet.
+
+**Remote Control.** The page's *Open in Claude* takes you to the thread's claude in the Claude app, where you
+can read and answer it. That works for claudes with Claude Code's [Remote Control](https://docs.anthropic.com/en/docs/claude-code)
+on, which oo notices through its claude hooks. To have it on for every claude, add this to `~/.claude/settings.json`:
+
+```json
+{ "remoteControlAtStartup": true }
+```
+
+Claudes started after that can be opened from the page, under their thread's number and title (oo starts claude
+with `--name`). A thread's page says when its claude has no Remote Control.
+
 ## Keys
 
 `?` on the board lists every key, and [KEYS.md](KEYS.md) has the same list.
@@ -569,6 +614,9 @@ showing where you are. Done shows one line per thread and, while you're not in i
   [Containers](#containers)), removed when their thread goes to Done or is archived.
 - **`~/.claude/skills/oo/SKILL.md`**, rewritten each time the board starts, which teaches claude the
   `oo thread` commands.
+- **A web server on `127.0.0.1:7420`**, run by the oo server, for the page in [From your phone](#from-your-phone).
+  It's on this machine only (Tailscale serve, if you set it up, is what reaches it from the phone), it needs the
+  token in `web-token`, and `OO_WEB_PORT=0` turns it off.
 - Your own Claude Code settings are left alone. Thread claudes get oo's claude hooks through
   `--settings` pointing at oo's own settings file.
 
@@ -594,7 +642,9 @@ board reconnects to the new server but warns that it runs another build until yo
 The board's runtime (the state, the polls and the loops that act on them) is `BoardCore` in `src/core/`,
 with no React or Ink in it, run by `oo server` and served on a Unix socket (`src/server/`). The terminal
 board in `src/app.tsx` is one client of it, reading its snapshot and sending it commands, so a different
-client could show the same board.
+client could show the same board. The web page is another: `src/web/` is its Preact code, bundled by esbuild into
+`dist/web` (`npm run build-web`, part of `npm run build`), and `src/server/web.ts` serves it with a WebSocket that
+speaks the same messages as the socket. `npm run typecheck` checks it with its own tsconfig (`src/web/tsconfig.json`).
 
 To release: `npm version patch` (or `minor`), then `git push --follow-tags`. Pushing the tag runs
 the [publish workflow](.github/workflows/publish.yml), which tests the build and publishes it to npm

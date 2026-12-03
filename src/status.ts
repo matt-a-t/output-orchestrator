@@ -165,6 +165,9 @@ ${THREAD_USAGE}
   Uncommitted changes move with the thread, so there's no need to commit first. This claude is closed and resumed
   in the project's checkout (or back in its worktree) once the turn ends, so finish what you're saying first. In a container
   (\`oo thread show\` lists one), Local just forwards ports and happens at once: start the dev server on the project's ports for the user to try.
+- **The user may be on their phone.** oo serves the board as a web page too, and they may be reading your reply,
+  approving your steps and sending you messages from it, or from the Claude app through Remote Control. So make the
+  summary that ends a step stand on its own: a path on the computer can't be opened from there, so say what's in it too.
   Never move a thread into or out of Local without asking.
 
 ## Asking about how the user works
