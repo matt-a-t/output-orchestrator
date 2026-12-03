@@ -4,7 +4,7 @@ import { Box, render, Text, useApp, useInput, type Key } from 'ink';
 import { EDITING_HELP, FIELD_HELP, FieldText } from './fieldText.js';
 import { choiceStep, fieldKey, fieldStep, isBack, isSubmit, loop, nextField, type Edit } from './input.js';
 import type { Answers, Grade, Quiz } from './quiz.js';
-import { score, type QuizFormInput } from './popupForms.js';
+import { answerReplyText, resultsReplyText, score, type QuizFormInput } from './formText.js';
 
 /** The answer form: a pick (or none) per choice question, the written answer, the focused field and its `edit`. */
 export type AnswerState = { picks: (number | null)[]; written: string; field: number; edit: Edit };
@@ -183,12 +183,12 @@ export async function quizFormCommand([file]: string[]): Promise<number> {
 		return 1;
 	}
 	const input = JSON.parse(readFileSync(file, 'utf8')) as QuizFormInput;
-	let reply: object = { cancelled: true };
+	let reply = answerReplyText(null);
 	const app =
 		input.mode === 'answer'
-			? render(<AnswerForm title={input.title} quiz={input.quiz} onDone={r => (reply = r === null ? { cancelled: true } : r === 'skipped' ? { skipped: true } : { answers: r })} />)
-			: render(<Results input={input} onDone={open => (reply = { open })} />);
+			? render(<AnswerForm title={input.title} quiz={input.quiz} onDone={r => (reply = answerReplyText(r === null || r === 'skipped' ? r : { answers: r }))} />)
+			: render(<Results input={input} onDone={open => (reply = resultsReplyText(open))} />);
 	await app.waitUntilExit();
-	writeFileSync(file, JSON.stringify(reply));
+	writeFileSync(file, reply);
 	return 0;
 }
