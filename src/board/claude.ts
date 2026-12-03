@@ -65,6 +65,7 @@ export function stalled(board: Pick<Board, 'statuses' | 'liveWindows'>, thread: 
  * `background` starts it without leaving the board; `resumeAnyway` skips the check for it being open elsewhere.
  * A thread in Planned is for planning only, so its claude starts in plan mode unless `mode` says otherwise.
  * `prompt` is sent as a new claude's first message. `fresh` starts a new claude even if the thread could be resumed.
+ * When it asks whether to resume anyway, it resolves once a y given at once has opened the window, else straight away.
  */
 export async function launchClaude(
 	board: Board,
@@ -90,9 +91,14 @@ export async function launchClaude(
 		recentlyActive(thread.transcriptPath!) &&
 		!resumeAnyway
 	) {
-		return board.ask(`⚠ #${thread.id} was active elsewhere in the last few minutes — close it there first, or resume anyway?`, () =>
-			board.run(() => launchClaude(board, thread, cwd, { background, mode, prompt, resumeAnyway: true })),
+		let answered: Promise<void> | undefined;
+		board.ask(
+			`⚠ #${thread.id} was active elsewhere in the last few minutes — close it there first, or resume anyway?`,
+			() => (answered = launchClaude(board, thread, cwd, { background, mode, prompt, fresh, resumeAnyway: true })),
 		);
+		// A question is answered at once (a client's command sent again with its answer) or not this time (it waits
+		// on the client, or the core's loops have nobody to ask), so only an answer given at once is waited for.
+		return answered;
 	}
 	const project = board.project(thread.project);
 	const command = [
@@ -170,7 +176,7 @@ export async function wakeThread(board: Board, thread: Thread, prompt?: string, 
 	if (!open) {
 		const starts = board.sessionStarts.get(thread.id) ?? 0;
 		await launchClaude(board, thread, cwd, { background: true, fresh });
-		// It may be waiting on "resume anyway?" instead.
+		// "Resume anyway?" went unanswered, so it didn't start.
 		if (!(await windowNames()).includes(window)) return false;
 		const deadline = Date.now() + 30_000;
 		while ((board.sessionStarts.get(thread.id) ?? 0) === starts) {
