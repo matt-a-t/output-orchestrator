@@ -103,7 +103,9 @@ test('saveState: appends each change beside the state file, privately, and nothi
 });
 
 test('saveState: history starts with a backfill of the threads already there, only once', () => {
-	const { dir, state } = fixture([{ title: 'one' }, { title: 'two' }]);
+	// A fixed past createdAt: the moves are stamped now, which on a fast runner can be the same millisecond.
+	const createdAt = '2026-11-01T00:00:00.000Z';
+	const { dir, state } = fixture([{ title: 'one', createdAt }, { title: 'two', createdAt }]);
 	const file = join(dir, 'state.json');
 	rmSync(join(dir, 'history.jsonl'));
 	saveState({ ...state, threads: [{ ...state.threads[0]!, column: 'active' }, state.threads[1]!] }, file);
