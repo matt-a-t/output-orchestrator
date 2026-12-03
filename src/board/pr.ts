@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { EDITOR, parsePr, prText } from '../editor.js';
 import { errorMessage, resultMessage, unknownProject } from '../errors.js';
 import { currentRef, defaultBranch, isDirty, pushBranch, pushState, stackStart } from '../git.js';
-import { createPr, draftPr, findPr, mergePr, openPrInBrowser, prStatus, submitReview, withTicket } from '../prHost.js';
+import { createPr, draftPr, findPr, mergePr, openPrInBrowser, prStatus, submitReview, withTicket, type ReviewComment, type ReviewEvent } from '../prHost.js';
 import { runColumnHook } from '../hooks.js';
 import { popQuiz, type QuizOutcome } from '../quiz.js';
 import { showPr } from '../review.js';
@@ -28,6 +28,52 @@ export type PrSteps = {
 	close: () => Promise<void>;
 };
 
+/** Where a thread's PR is opened from, once preparePr has checked it can be: what describe needs, and the PR it already has. */
+export type PrReady = { cwd: string; thread: Thread & { branch: string }; existing?: Thread['pr']; into?: string; against?: string };
+
+/**
+ * Check the thread's PR can be opened, and find where from: the checkout or worktree (reopened, coming back
+ * from Done), its PR if it has one, and otherwise what it goes into and the base to describe it against.
+ */
+export async function preparePr(board: Board, thread: Thread, status: (text: string) => void = () => {}): Promise<PrReady | { problem: string }> {
+	const project = board.project(thread.project);
+	if (!project) return { problem: unknownProject(thread.project) };
+	if (thread.cwd) {
+		if (!existsSync(thread.cwd)) return { problem: `${thread.cwd} no longer exists` };
+		// An imported thread has no branch of its own until now: it's whatever its directory is on.
+		if (!thread.branch) {
+			const branch = await currentRef(thread.cwd);
+			const base = await defaultBranch(thread.cwd);
+			if (/^[0-9a-f]{40}$/.test(branch) || branch === base) {
+				return { problem: `${thread.cwd} is on ${branch} — switch #${thread.id}'s work onto a branch there first` };
+			}
+			thread = { ...thread, branch, base };
+		}
+	}
+	if (!thread.branch) return { problem: `#${thread.id} has no branch yet — open it first` };
+	// In Local its branch is checked out in the project's checkout, so the PR is opened from there. Otherwise
+	// this reopens the worktree if the thread is coming back from Done.
+	const cwd = thread.cwd ?? (inCheckout(project, thread) ? project.path : await createWorktree(board, project, thread));
+	if (await isDirty(cwd)) return { problem: `#${thread.id} has uncommitted changes — approve them (d, then a) or discard them first` };
+	const ready = { cwd, thread: { ...thread, branch: thread.branch } };
+	status('looking for a PR');
+	const existing = thread.pr ?? (await findPr(cwd, thread.branch));
+	if (existing) return { ...ready, existing };
+	// One building on another thread's branch goes into it, which GitHub needs to have in full.
+	const into = (thread.stackedOn && thread.base) || undefined;
+	if (into) {
+		status(`checking ${into} is pushed`);
+		const pushed = await pushState(cwd, into);
+		const parent = `#${thread.stackedOn}`;
+		if (pushed === 'missing') return { problem: `#${thread.id} builds on ${parent}'s ${into}, which isn't pushed — open ${parent}'s PR first` };
+		if (pushed === 'behind') return { problem: `${parent}'s ${into} has commits that aren't pushed — push them (${parent}'s PR, or git push) first, or #${thread.id}'s PR shows them too` };
+	}
+	// The PR goes into the default branch or the parent's (see createPr), so describe the changes against that.
+	const target = into ? undefined : await defaultBranch(cwd);
+	const against = into ? await stackStart(cwd, into) : target ? `origin/${target}` : (thread.base ?? 'HEAD');
+	return { ...ready, into, against };
+}
+
 /**
  * Push the thread's branch and open its PR (unless it has one already), then move it to PR.
  * `steps` says how it's going and writes the title and description; null from `describe` is cancelled.
@@ -35,55 +81,30 @@ export type PrSteps = {
 export async function openPr(board: Board, thread: Thread, steps: PrSteps): Promise<Outcome> {
 	const project = board.project(thread.project);
 	if (!project) return { ok: false, message: unknownProject(thread.project) };
-	if (thread.cwd) {
-		if (!existsSync(thread.cwd)) return { ok: false, message: `${thread.cwd} no longer exists` };
-		// An imported thread has no branch of its own until now: it's whatever its directory is on.
-		if (!thread.branch) {
-			const branch = await currentRef(thread.cwd);
-			const base = await defaultBranch(thread.cwd);
-			if (/^[0-9a-f]{40}$/.test(branch) || branch === base) {
-				return { ok: false, message: `${thread.cwd} is on ${branch} — switch #${thread.id}'s work onto a branch there first` };
-			}
-			thread = { ...thread, branch, base };
-		}
-	}
-	if (!thread.branch) return { ok: false, message: `#${thread.id} has no branch yet — open it first` };
-	// In Local its branch is checked out in the project's checkout, so the PR is opened from there. Otherwise
-	// this reopens the worktree if the thread is coming back from Done.
-	const cwd = thread.cwd ?? (inCheckout(project, thread) ? project.path : await createWorktree(board, project, thread));
-	if (await isDirty(cwd)) return { ok: false, message: `#${thread.id} has uncommitted changes — approve them (d, then a) or discard them first` };
-	const branch = thread.branch;
-	let existing: Thread['pr'];
+	let ready: PrReady | { problem: string };
 	let pr: Thread['pr'];
 	try {
-		steps.status('looking for a PR');
-		existing = pr = thread.pr ?? (await findPr(cwd, branch));
+		ready = await preparePr(board, thread, steps.status);
+		if ('problem' in ready) return { ok: false, message: ready.problem };
+		const { cwd, existing, into, against } = ready;
+		thread = ready.thread;
+		pr = existing;
 		if (!pr) {
-			// One building on another thread's branch goes into it, which GitHub needs to have in full.
-			const into = thread.stackedOn && thread.base;
-			if (into) {
-				steps.status(`checking ${into} is pushed`);
-				const pushed = await pushState(cwd, into);
-				const parent = `#${thread.stackedOn}`;
-				if (pushed === 'missing') return { ok: false, message: `#${thread.id} builds on ${parent}'s ${into}, which isn't pushed — open ${parent}'s PR first` };
-				if (pushed === 'behind') return { ok: false, message: `${parent}'s ${into} has commits that aren't pushed — push them (${parent}'s PR, or git push) first, or #${thread.id}'s PR shows them too` };
-			}
-			// The PR goes into the default branch or the parent's (see createPr), so describe the changes against that.
-			const target = into ? undefined : await defaultBranch(cwd);
-			const against = into ? await stackStart(cwd, into) : target ? `origin/${target}` : (thread.base ?? 'HEAD');
-			const draft = await steps.describe(cwd, { ...thread, branch }, against);
+			const draft = await steps.describe(cwd, thread, against!);
 			if (!draft) return { ok: true, message: 'Cancelled' };
-			steps.status(`pushing ${branch}`);
-			await pushBranch(cwd, branch);
+			steps.status(`pushing ${thread.branch}`);
+			await pushBranch(cwd, thread.branch!);
 			steps.status('opening PR');
-			pr = await createPr(cwd, thread, draft.title, draft.body, into || undefined);
+			pr = await createPr(cwd, thread, draft.title, draft.body, into);
 		} else {
-			steps.status(`pushing ${branch}`);
-			await pushBranch(cwd, branch);
+			steps.status(`pushing ${thread.branch}`);
+			await pushBranch(cwd, thread.branch!);
 		}
 	} finally {
 		await steps.close();
 	}
+	const { existing } = ready;
+	const branch = thread.branch!;
 	// The saved PR draft is used up, whether it went into this PR or there already was one.
 	const drafts = withDrafts(board.state().threads.find(t => t.id === thread.id)?.drafts, { pr: null });
 	const patch = { pr, branch, base: thread.base, drafts };
@@ -208,19 +229,29 @@ const REVIEW_DONE: Record<string, string> = { approve: 'Approved', 'request-chan
 export async function viewPr(board: Board, cwd: string, number: number, thread?: Thread): Promise<boolean> {
 	const picked = await showPr(cwd, number);
 	if (picked === 'closed') return false;
-	if (picked.action === 'review') {
-		board.setBusy(`reviewing PR #${number}`);
-		await submitReview(cwd, number, picked.event, picked.body, picked.comments);
-		const lines = picked.comments.length;
-		board.setMessage(`${REVIEW_DONE[picked.event]} PR #${number}${lines ? ` with ${lines} line comment${lines === 1 ? '' : 's'}` : ''}`);
-		return true;
-	}
+	if (picked.action === 'review') await reviewPr(board, cwd, number, picked);
+	else await mergeThreadPr(board, cwd, number, thread);
+	return true;
+}
+
+/** What a PR review submits: approve, request changes or comment, with its text and comments on lines. */
+export type PrReview = { event: ReviewEvent; body: string; comments: ReviewComment[] };
+
+/** Submit a review of PR `number`, as written in the PR viewer. */
+export async function reviewPr(board: Board, cwd: string, number: number, { event, body, comments }: PrReview) {
+	board.setBusy(`reviewing PR #${number}`);
+	await submitReview(cwd, number, event, body, comments);
+	const lines = comments.length;
+	board.setMessage(`${REVIEW_DONE[event]} PR #${number}${lines ? ` with ${lines} line comment${lines === 1 ? '' : 's'}` : ''}`);
+}
+
+/** Merge PR `number`, moving `thread`, if it's the thread's, on at once (see checkPr). */
+export async function mergeThreadPr(board: Board, cwd: string, number: number, thread?: Thread) {
 	board.setBusy(`merging PR #${number}`);
 	const method = await mergePr(cwd, number);
 	board.setMessage(`Merged PR #${number} (${method})`);
 	// Straight to Done rather than on the next poll.
 	if (thread) await checkPr(board, thread);
-	return true;
 }
 
 /** v: view the thread's PR, to merge or review it. */

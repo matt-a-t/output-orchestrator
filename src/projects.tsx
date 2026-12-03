@@ -5,11 +5,11 @@ import { Box, Text, measureElement, useInput, type DOMElement } from 'ink';
 import { ScrollBar } from './board/scrollList.js';
 import { editCommands } from './editor.js';
 import { errorMessage, messageColor } from './errors.js';
-import { hasWorktree, worktreePath } from './git.js';
+import { removeProblem, removeProject, saveProject } from './board/projects.js';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from './fieldText.js';
 import { choiceStep, fieldKey, fieldStep, isBack, isSubmit, loop, nextField, type Edit } from './input.js';
 import { scrollWindow } from './scroll.js';
-import { COLORS, containerText, DEFAULT_CLOSE_IDLE_AFTER, DEFAULT_WAKE_PROMPT, HOOK_EVENTS, HOOK_LABELS, isHome, parseContainer, projectProblem, TRACKERS, type ContainerText, type Project, type ProjectHook, type State } from './state.js';
+import { COLORS, containerText, DEFAULT_CLOSE_IDLE_AFTER, DEFAULT_WAKE_PROMPT, HOOK_EVENTS, HOOK_LABELS, parseContainer, TRACKERS, type ContainerText, type Project, type ProjectHook, type State } from './state.js';
 
 const CONTAINER_FIELDS = ['image', 'ports', 'allow', 'compose', 'stack'] as const;
 type ContainerField = (typeof CONTAINER_FIELDS)[number];
@@ -121,27 +121,12 @@ export function ProjectsView({ state, setState, onClose }: Props) {
 			jiraProject: form.project.jiraProject.trim().toUpperCase(),
 			hooks,
 		};
-		const problem = projectProblem(state, project, form.original);
-		if (problem) return setMessage(`✗ ${problem}`);
-		const old = state.projects.find(p => p.name === form.original);
-		const local = state.threads.find(t => t.project === form.original && t.local);
-		// The checkout is holding that thread's branch.
-		if (old && local && old.path !== project.path) {
-			return setMessage(`✗ Bring #${local.id} back from Local before changing the path`);
-		}
-		setState(s => ({
-			...s,
-			projects: old ? s.projects.map(p => (p === old ? project : p)) : [...s.projects, project],
-			threads: s.threads.map(t =>
-				// Existing worktrees stay where they are, under the old name.
-				old && t.project === old.name
-					? { ...t, project: project.name, worktree: hasWorktree(t) ? worktreePath(t) : t.worktree }
-					: t,
-			),
-		}));
+		const saved = saveProject(state, project, form.original);
+		if ('problem' in saved) return setMessage(`✗ ${saved.problem}`);
+		setState(() => saved.state);
 		setForm(null);
-		if (!old) setIndex(state.projects.length);
-		setMessage(old ? `Saved ${project.name}` : `Added ${project.name}`);
+		if (form.original === undefined) setIndex(state.projects.length);
+		setMessage(saved.message);
 	};
 
 	useInput((input, key) => {
@@ -188,8 +173,10 @@ export function ProjectsView({ state, setState, onClose }: Props) {
 		if (confirmRemove) {
 			setConfirmRemove(false);
 			if (input !== 'y' || !current) return setMessage('Cancelled');
-			setState(s => ({ ...s, projects: s.projects.filter(p => p.name !== current.name) }));
-			return setMessage(`Removed ${current.name}`);
+			const removed = removeProject(state, current.name);
+			if ('problem' in removed) return setMessage(`✗ ${removed.problem}`);
+			setState(() => removed.state);
+			return setMessage(removed.message);
 		}
 		if (key.escape || input === 'q' || input === 'P') return onClose();
 		if (input === 'j' || key.downArrow) return setIndex(loop(row, 1, state.projects.length));
@@ -201,10 +188,8 @@ export function ProjectsView({ state, setState, onClose }: Props) {
 		if (!current) return;
 		if (input === 'e' || key.return) return setForm({ original: current.name, project: current, container: containerText(current.container), field: 0, edit: null });
 		if (input === 'x') {
-			if (isHome(current)) return setMessage(`✗ ${current.name} is the built-in home project and can't be removed`);
-			if (state.threads.some(t => t.project === current.name && t.column !== 'archived')) {
-				return setMessage(`✗ ${current.name} still has unarchived threads`);
-			}
+			const problem = removeProblem(state, current.name);
+			if (problem) return setMessage(`✗ ${problem}`);
 			setConfirmRemove(true);
 			return setMessage(`Remove ${current.name}? y to confirm`);
 		}

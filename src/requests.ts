@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { JsonlReader } from './jsonl.js';
 import { connectServer } from './server/client.js';
 import type { TodoItem } from './threads.js';
+import type { QuizRecord } from './quiz.js';
 import { DATA_DIR, ensureDataDir, PRIVATE_FILE, type Column, type Priority, type Thread, type TodoStatus } from './state.js';
 
 /** Thread ids and project names are resolved by the CLI, so the board doesn't need its cwd. */
@@ -21,7 +22,8 @@ export type Request =
 	// Only the board can do this one (it checks out, moves claude and runs hooks); 'toggle' is what o does.
 	| { id: string; op: 'local'; thread: string; local: boolean | 'toggle' }
 	// Board-only too (it pushes, opens the PR and runs hooks); without a body, claude drafts the PR, and the title too unless given.
-	| { id: string; op: 'pr'; thread: string; title?: string; body?: string }
+	// `quiz`: the pop quiz a client took before writing the description, kept on the thread for z (see popQuiz).
+	| { id: string; op: 'pr'; thread: string; title?: string; body?: string; quiz?: QuizRecord }
 	| { id: string; op: 'plan'; thread: string; plan: string }
 	// Set or replace the thread's ticket, or with null clear it; the branch follows it while that's safe (see renameBranch).
 	| { id: string; op: 'ticket'; thread: string; ticket: TicketRequest | null }

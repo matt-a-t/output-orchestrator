@@ -6,8 +6,11 @@ import { connect, createServer, type Socket } from 'node:net';
 import type { BoardCore } from '../core/core.js';
 import { errorMessage } from '../errors.js';
 import { PRIVATE_FILE } from '../state.js';
-import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type ClientMessage, type ServerRequest } from './protocol.js';
-import { isKnownOp, unknownOp, type Response } from '../requests.js';
+import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type ClientMessage, type Reply, type ServerRequest } from './protocol.js';
+
+type Progress = Parameters<typeof performCommand>[3];
+import { isKnownOp, unknownOp } from '../requests.js';
+import { isCommand, performCommand, type Command, type CommandContext } from './commands.js';
 
 export type BoardServer = {
 	/** Where it listens. */
@@ -76,7 +79,8 @@ export async function startServer(
 				return;
 			}
 			if (message.type === 'request') {
-				void answer(core, message.request, message.id).then(response => {
+				const progress = (update: { busy?: string | null; message?: string }) => send(socket, { type: 'progress', id: message.id, ...update });
+				void answer(core, message.request, message.id, message.context ?? {}, progress).then(response => {
 					send(socket, { type: 'reply', id: message.id, response });
 					if (message.request.op === 'shutdown') onShutdown?.();
 				});
@@ -104,11 +108,12 @@ export async function startServer(
 	};
 }
 
-async function answer(core: BoardCore, request: ServerRequest, id: string): Promise<Response> {
+async function answer(core: BoardCore, request: ServerRequest, id: string, context: CommandContext, progress: Progress): Promise<Reply> {
 	if (request.op === 'shutdown') return { id, ok: true, message: 'Stopping the oo server' };
-	if (!isKnownOp(request.op)) return { id, ok: false, message: unknownOp(request.op) };
 	try {
-		return await core.request({ ...request, id });
+		if (isCommand(request)) return { id, ...(await performCommand(core, request, context, progress)) };
+		if (!isKnownOp(request.op)) return { id, ok: false, message: unknownOp(request.op) };
+		return await core.request({ ...(request as Exclude<ServerRequest, Command | { op: 'shutdown' }>), id });
 	} catch (err) {
 		return { id, ok: false, message: errorMessage(err) };
 	}

@@ -37,10 +37,12 @@ async function localRequest(board: Board, { id, thread: threadId, local }: Extra
 }
 
 /** Like moving to PR on the board, except the description is given (or claude's draft, unedited) and there's no popup. */
-async function prRequest(board: Board, { id, thread: threadId, title, body }: Extract<Request, { op: 'pr' }>): Promise<Response> {
+async function prRequest(board: Board, { id, thread: threadId, title, body, quiz }: Extract<Request, { op: 'pr' }>): Promise<Response> {
 	const state = board.state();
 	const thread = state.threads.find(t => t.id === threadId);
 	if (!thread) return { id, ok: false, message: `No thread #${threadId}` };
+	// Kept whether or not the PR opens, so z can show how it went.
+	if (quiz) board.updateThread(thread.id, { quiz });
 	const answer = (outcome: Outcome): Response => ({ id, ...outcome, thread: thread.id });
 	const problem = moveProblem(state, thread, 'pr');
 	if (problem) return answer({ ok: false, message: problem });

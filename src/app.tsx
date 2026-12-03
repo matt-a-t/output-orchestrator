@@ -8,6 +8,7 @@ import { boardOn, type BoardUi } from './board/board.js';
 import type { BoardCore } from './core/core.js';
 import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
+import { swapThreads } from './board/moves.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';
 import { Footer } from './board/footer.js';
@@ -15,7 +16,8 @@ import { ImportList, ImportProject } from './board/importPicker.js';
 import { KeysView } from './board/keysView.js';
 import { jobsWarning } from './board/jobs.js';
 import { NewThread } from './board/newThread.js';
-import { RunPicker, runTarget, type RunTarget } from './board/runPicker.js';
+import { RunPicker } from './board/runPicker.js';
+import { runTarget, type RunTarget } from './board/runs.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
@@ -92,18 +94,7 @@ export function App({ core }: { core: BoardCore }) {
 
 	const reorder = (thread: Thread, delta: number) => {
 		const neighbour = colThreads[row + delta];
-		if (!neighbour) return;
-		// The column keeps priorities together, so J/K only moves a thread among its own.
-		if (priorityOf(neighbour) !== priorityOf(thread)) {
-			return setMessage(`⚠ #${thread.id} is at the ${delta < 0 ? 'top' : 'bottom'} of its ${priorityOf(thread)} priority threads — ! changes its priority`);
-		}
-		core.setState(s => {
-			const threads = [...s.threads];
-			const a = threads.findIndex(t => t.id === thread.id);
-			const b = threads.findIndex(t => t.id === neighbour.id);
-			[threads[a], threads[b]] = [threads[b]!, threads[a]!];
-			return { ...s, threads };
-		});
+		if (!neighbour || !swapThreads(board, thread, neighbour, delta)) return;
 		setCursor({ col: cursor.col, row: row + delta });
 	};
 

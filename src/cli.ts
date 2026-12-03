@@ -3,30 +3,20 @@ import { basename, resolve } from 'node:path';
 import { execa } from 'execa';
 import { BoardCore } from './core/core.js';
 import { claimBoard } from './requests.js';
+import { removeProject, saveProject } from './board/projects.js';
+import { connectServer } from './server/client.js';
+import type { Command } from './server/commands.js';
 import { SERVER_USAGE, serverCommand } from './server/command.js';
 import { listening, startServer } from './server/server.js';
 import { socketFile } from './server/protocol.js';
-import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isHome, isRepo, loadState, projectProblem, saveState } from './state.js';
+import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isRepo, loadState, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
 import { deltaCommand, noStyling } from './delta.js';
 import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from './status.js';
 import { forThread, shellKey, threadShell } from './container.js';
 import { openShellTab } from './shell.js';
 import { threadDir } from './threads.js';
-import {
-	BOARD_LABEL,
-	BOARD_WINDOW,
-	attachBoard,
-	bindBoardKeys,
-	enableTmuxMouse,
-	insideTmux,
-	labelWindow,
-	MIN_TMUX,
-	renameCurrentWindow,
-	selectExistingBoard,
-	shellQuote,
-	tmuxVersionOk,
-} from './tmux.js';
+import { BOARD_LABEL, BOARD_WINDOW, attachBoard, bindBoardKeys, enableTmuxMouse, insideTmux, labelWindow, MIN_TMUX, renameCurrentWindow, selectExistingBoard, shellQuote, tmuxVersionOk } from './tmux.js';
 
 const USAGE = `usage:
   oo                          open the board (starts/attaches the "oo" tmux session if needed)
@@ -38,7 +28,26 @@ const USAGE = `usage:
 ${SERVER_USAGE}
 ${THREAD_USAGE}`;
 
-function projectCommand(args: string[]): number {
+/** Through the server if one is running (it owns state.json then), else straight to state.json. */
+async function changeProjects(command: Extract<Command, { op: 'saveProject' | 'removeProject' }>, said?: string): Promise<number> {
+	const server = await connectServer();
+	let outcome: { ok: boolean; message: string };
+	if (server) {
+		const reply = await server.request(command);
+		server.close();
+		outcome = { ok: reply.ok, message: reply.message.replace(/^✗ /, '') };
+	} else {
+		const state = loadState();
+		const changed = command.op === 'saveProject' ? saveProject(state, command.project) : removeProject(state, command.name);
+		if ('state' in changed) saveState(changed.state);
+		outcome = 'problem' in changed ? { ok: false, message: changed.problem } : { ok: true, message: changed.message };
+	}
+	if (outcome.ok) console.log(said ?? outcome.message);
+	else console.error(outcome.message);
+	return outcome.ok ? 0 : 1;
+}
+
+async function projectCommand(args: string[]): Promise<number> {
 	const state = loadState();
 	const [sub, ...rest] = args;
 	if (sub === 'add' && rest[0]) {
@@ -57,32 +66,13 @@ function projectCommand(args: string[]): number {
 			jiraSite: '',
 			jiraProject: '',
 		};
-		const problem = projectProblem(state, project);
-		if (problem) {
-			console.error(problem);
-			return 1;
-		}
-		saveState({ ...state, projects: [...state.projects, project] });
-		console.log(`Added ${project.name} → ${path}${project.worktrees ? '' : ' (not a git repo: threads run there directly)'}`);
-		return 0;
+		return changeProjects({ op: 'saveProject', project }, `Added ${project.name} → ${path}${project.worktrees ? '' : ' (not a git repo: threads run there directly)'}`);
 	}
 	if (sub === 'list') {
 		for (const p of state.projects) console.log(`${p.name}\t${p.path}${p.worktrees ? '' : '\t(no worktrees)'}`);
 		return 0;
 	}
-	if (sub === 'rm' && rest[0]) {
-		const home = state.projects.find(p => p.name === rest[0] && isHome(p));
-		if (home) {
-			console.error(`${home.name} is the built-in home project and can't be removed`);
-			return 1;
-		}
-		if (state.threads.some(t => t.project === rest[0] && t.column !== 'archived')) {
-			console.error(`Project "${rest[0]}" still has unarchived threads`);
-			return 1;
-		}
-		saveState({ ...state, projects: state.projects.filter(p => p.name !== rest[0]) });
-		return 0;
-	}
+	if (sub === 'rm' && rest[0]) return changeProjects({ op: 'removeProject', name: rest[0] });
 	console.error(USAGE);
 	return 1;
 }
@@ -162,7 +152,7 @@ async function shellCommand([id, ...rest]: string[]): Promise<number> {
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'project') {
-	process.exit(projectCommand(args));
+	process.exit(await projectCommand(args));
 } else if (cmd === 'thread') {
 	process.exit(await threadCommand(args));
 } else if (cmd === 'shell') {

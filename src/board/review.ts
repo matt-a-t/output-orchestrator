@@ -34,12 +34,34 @@ export async function approveStep(board: Board, cwd: string, thread: Thread) {
 	} finally {
 		await progress.close();
 	}
+	await committedStep(board, cwd, thread, waiting, form);
+}
+
+/**
+ * Approve the step with its message already written (by a client, in its own commit form, after stageStep):
+ * commit everything, then tell claude as approveStep does.
+ */
+export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm) {
+	const waiting = await atPrompt(board, thread);
+	if (!(await stageAll(cwd))) return board.setMessage('Nothing to commit');
+	await commit(cwd, `${form.message}\n`);
+	await committedStep(board, cwd, thread, waiting, form);
+}
+
+async function committedStep(board: Board, cwd: string, thread: Thread, waiting: boolean, form: CommitForm) {
 	const done = await finishStep(board, thread, waiting, form.message, form.notes);
 	board.setMessage(`Committed step on ${thread.branch ?? cwd}${done}${form.notes ? ' (with your comments)' : ''}`);
 }
 
+/** Stage the step's changes, for its commit message to be written from; whether there were any. */
+export async function stageStep(board: Board, cwd: string): Promise<boolean> {
+	const staged = await stageAll(cwd);
+	if (!staged) board.setMessage('Nothing to commit');
+	return staged;
+}
+
 /** y after d on a step with no changes: tick off its checkpoint and tell claude, with nothing to commit. */
-async function approveWithoutChanges(board: Board, cwd: string, thread: Thread) {
+export async function approveWithoutChanges(board: Board, cwd: string, thread: Thread) {
 	const done = await finishStep(board, thread, await atPrompt(board, thread));
 	board.setMessage(`Marked step done on ${thread.branch ?? cwd}${done}`);
 }
@@ -121,16 +143,21 @@ export const commentOnDiff = (board: Board, thread: Thread) =>
 		board,
 		thread,
 		async cwd => {
-			const window = threadWindowName(thread.id);
 			const feedback = await reviewDiff(cwd, thread);
 			if (feedback === null) return board.setMessage('No changes');
 			if (!feedback) return board.setMessage('No comments');
-			if (!(await windowNames()).includes(window)) return board.setMessage(`Sent comments to #${thread.id}${wakeToTell(board, thread, feedback)}`);
-			await pasteInto(window, feedback);
-			board.setMessage(`Sent comments to #${thread.id}`);
+			await sendComments(board, thread, feedback);
 		},
 		{ git: true },
 	);
+
+/** Put comments on the diff to the thread's claude, waking it to hear them if it's closed. */
+export async function sendComments(board: Board, thread: Thread, feedback: string) {
+	const window = threadWindowName(thread.id);
+	if (!(await windowNames()).includes(window)) return board.setMessage(`Sent comments to #${thread.id}${wakeToTell(board, thread, feedback)}`);
+	await pasteInto(window, feedback);
+	board.setMessage(`Sent comments to #${thread.id}`);
+}
 
 /**
  * u: rebase the thread's branch on origin's default branch, or the branch it builds on (see rebaseTarget),

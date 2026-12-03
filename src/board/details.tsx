@@ -7,20 +7,20 @@ import { containerName, portsText } from '../container.js';
 import { editPlan } from '../editor.js';
 import { errorMessage, messageColor } from '../errors.js';
 import { EDITING_HELP, FIELD_HELP, FieldText } from '../fieldText.js';
-import { hasWorktree, renameBranch, worktreePath } from '../git.js';
+import { hasWorktree, worktreePath } from '../git.js';
 import { choiceStep, fieldKey, fieldStep, isBack, isSubmit, loop, nextField, type Edit } from '../input.js';
 import { mergeLabel, type PrStatus } from '../prHost.js';
 import type { Quiz } from '../quiz.js';
 import { QuizReview } from '../quizForm.js';
-import { COLORS, COLUMN_LABELS, LOCAL_LABEL, PRIORITIES, PRIORITY_COLORS, type Priority, type State, type Thread } from '../state.js';
-import { blockers, inCheckout, merged, priorityOf, senderLabel, todoProgress, todoWindow, undelivered, withPriority } from '../threads.js';
-import { normalizeKey, ticketUrl } from '../tickets.js';
+import { COLORS, COLUMN_LABELS, LOCAL_LABEL, PRIORITIES, PRIORITY_COLORS, type State, type Thread } from '../state.js';
+import { blockers, inCheckout, merged, senderLabel, todoProgress, todoWindow, undelivered } from '../threads.js';
 import { contextUse, describeContext, shortDuration } from '../transcripts.js';
 import { TabBar } from '../tabBar.js';
 import { fitTabs } from '../viewerModel.js';
 import { onThread, type Board } from './board.js';
 import type { Binding } from './bindings.js';
 import { claudeState, QUIZ_COLORS } from './card.js';
+import { fieldsOf, saveThreadFields, type ThreadFields } from './edit.js';
 import { resumeId, stalled } from './claude.js';
 import { Scroller } from './scrollList.js';
 import { threadWindowName } from '../tmux.js';
@@ -47,9 +47,8 @@ const isText = (f: Field): f is TextField => (TEXT_FIELDS as readonly Field[]).i
 const COLOR_CHOICES = [undefined, ...COLORS];
 const LABEL_WIDTH = 13;
 
-// The ticket is edited as its key, and normal priority is spelled out.
-type Draft = Pick<Thread, 'title' | 'project' | 'color'> & { base: string; ticket: string; priority: Priority };
-const draftOf = (t: Thread): Draft => ({ title: t.title, ticket: t.ticket?.key ?? '', project: t.project, color: t.color, priority: priorityOf(t), base: t.base ?? '' });
+type Draft = ThreadFields;
+const draftOf = fieldsOf;
 
 type Props = {
 	board: Board;
@@ -81,35 +80,13 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 		setChanges(changed.length ? Object.fromEntries(changed.map(f => [f, next[f]])) : null);
 	};
 
-	const save = (draft: Draft) => {
-		const title = draft.title.trim();
-		if (!title) return setMessage('✗ Title is empty');
-		// The branch and worktree belong to the old project's repo.
-		if (draft.project !== thread.project && (thread.branch || thread.cwd)) {
-			return setMessage(`✗ #${thread.id} already has work in ${thread.project}; it can't move project`);
-		}
-		const project = state.projects.find(p => p.name === draft.project);
-		const key = draft.ticket.trim() && project ? normalizeKey(project, draft.ticket) : undefined;
-		if (draft.ticket.trim() && !key) {
-			if (project?.tracker === 'none') return setMessage(`✗ ${draft.project} has no ticket tracker; set one on the projects screen (P)`);
-			return setMessage(`✗ Not a ${project?.tracker === 'github' ? 'GitHub issue number' : 'Jira key'}: ${draft.ticket.trim()}`);
-		}
-		const fields = { ...draft, title, base: draft.base.trim() || undefined, ...withPriority(draft.priority) };
-		if (key === thread.ticket?.key) {
-			board.updateThread(thread.id, { ...fields, ticket: thread.ticket });
-			setChanges(null);
-			return setMessage(`Saved #${thread.id}`);
-		}
+	const save = () => {
 		setWorking('saving');
-		(async () => {
-			const ticket = key && project ? { key, url: await ticketUrl(project, key).catch(() => '') } : undefined;
-			// The branch is named after the ticket (see branchName), so follow it while that's still safe.
-			const renamed = project && thread.branch ? await renameBranch(project.path, { ...thread, title, ticket }) : {};
-			board.updateThread(thread.id, { ...fields, ticket, ...(renamed.branch ? { branch: renamed.branch } : {}) });
-			setChanges(null);
-			// "Renamed…" or "⚠ Kept…" says it was saved too.
-			setMessage(renamed.message ?? `Saved #${thread.id}`);
-		})()
+		saveThreadFields(board, thread.id, changes ?? {})
+			.then(({ ok, message }) => {
+				if (ok) setChanges(null);
+				setMessage(message);
+			})
 			.catch((err: unknown) => setMessage(`✗ ${errorMessage(err)}`))
 			.finally(() => setWorking(null));
 	};
@@ -132,7 +109,7 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 
 	/** The Overview's form keys, once fieldKey has passed one on (h/l change tab before this). */
 	const formKey = (input: string, key: Key) => {
-		if (isSubmit(input, key, edit)) return save(draft);
+		if (isSubmit(input, key, edit)) return save();
 		const move = fieldStep(input, key);
 		if (move) return setField(loop(field, move, FIELDS.length));
 		if (key.return) {

@@ -14,14 +14,24 @@ import type { PrStatus } from '../prHost.js';
 import type { DistributiveOmit, Request, Response } from '../requests.js';
 import { DATA_DIR, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
+import type { Command, CommandContext, CommandReply } from './commands.js';
 
 /** Where the server listens. */
 export const socketFile = (dir = DATA_DIR) => join(dir, 'oo.sock');
 
-/** What a client asks: one of `oo thread`'s requests, or to stop the server. The id is the message's. */
-export type ServerRequest = DistributiveOmit<Request, 'id'> | { op: 'shutdown' };
+/**
+ * What a client asks: one of `oo thread`'s requests, what a key or screen of the board does (commands.ts), or to
+ * stop the server. The id is the message's.
+ */
+export type ServerRequest = DistributiveOmit<Request, 'id'> | Command | { op: 'shutdown' };
 
-export type ClientMessage = { type: 'subscribe' } | { type: 'request'; id: string; request: ServerRequest };
+/** The answer to a request: a Response, with what a command adds (see CommandReply). */
+export type Reply = Response & Partial<Omit<CommandReply, 'ok' | 'message'>>;
+
+export type ClientMessage =
+	| { type: 'subscribe' }
+	// `context`: what the client shows and its answers so far, for a command (see CommandContext).
+	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext };
 
 export type ServerMessage =
 	// First, on connecting: which build the server runs (see buildId), so a client can tell it's out of date.
@@ -29,7 +39,9 @@ export type ServerMessage =
 	| { type: 'snapshot'; snapshot: WireSnapshot }
 	| { type: 'patch'; patch: SnapshotPatch }
 	| { type: 'say'; message: string }
-	| { type: 'reply'; id: string; response: Response };
+	// How a command is going, before its reply: its busy line (null when it's done) or a message.
+	| { type: 'progress'; id: string; busy?: string | null; message?: string }
+	| { type: 'reply'; id: string; response: Reply };
 
 /** The snapshot as JSON carries it: its Sets and Maps as arrays. */
 export type WireSnapshot = {

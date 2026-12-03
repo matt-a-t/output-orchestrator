@@ -2,7 +2,7 @@
 
 import { stillWorking } from '../errors.js';
 import { COLUMNS, type Thread } from '../state.js';
-import { doneProblem, forwardedMoveProblem, forwardsPorts, merged, moveProblem, moveWarning, shelveProblem, unblockedNote, unstackChildren } from '../threads.js';
+import { doneProblem, forwardedMoveProblem, forwardsPorts, merged, moveProblem, moveWarning, priorityOf, shelveProblem, unblockedNote, unstackChildren } from '../threads.js';
 import { threadWindowName } from '../tmux.js';
 import type { Binding } from './bindings.js';
 import { onThread, type Board } from './board.js';
@@ -98,6 +98,27 @@ export const archiveThread = (board: Board, thread: Thread) =>
 			}, 'archiving'),
 		);
 	}, 'checking for uncommitted changes');
+
+/**
+ * J / K: swap the thread with `neighbour`, the one above or below it as the client shows the column. The
+ * column keeps priorities together, so only among threads of the same priority; false (having said why) if not.
+ */
+export function swapThreads(board: Board, thread: Thread, neighbour: Thread, delta: number): boolean {
+	const [a, b] = [thread, neighbour].map(t => board.state().threads.find(x => x.id === t.id));
+	if (!a || !b || a.column !== b.column) return false;
+	if (priorityOf(a) !== priorityOf(b)) {
+		board.setMessage(`⚠ #${a.id} is at the ${delta < 0 ? 'top' : 'bottom'} of its ${priorityOf(a)} priority threads — ! changes its priority`);
+		return false;
+	}
+	board.setState(s => {
+		const threads = [...s.threads];
+		const i = threads.findIndex(t => t.id === a.id);
+		const j = threads.findIndex(t => t.id === b.id);
+		[threads[i], threads[j]] = [threads[j]!, threads[i]!];
+		return { ...s, threads };
+	});
+	return true;
+}
 
 export const moveKeys: Binding[] = [
 	{

@@ -4,9 +4,12 @@
 import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import type { Snapshot } from '../core/core.js';
-import type { Response } from '../requests.js';
 import { DATA_DIR } from '../state.js';
-import { applyPatch, fromWire, onMessages, send, socketFile, type ServerMessage, type ServerRequest } from './protocol.js';
+import type { Command, CommandContext, Needs } from './commands.js';
+import { applyPatch, fromWire, onMessages, send, socketFile, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
+
+/** How a command is going: its busy line (null once it's done) or a message. */
+export type Progress = { busy?: string | null; message?: string };
 
 export class ServerConnection {
 	/** The server's build and pid, from its hello. */
@@ -14,7 +17,7 @@ export class ServerConnection {
 	#snapshot: Snapshot | undefined;
 	readonly #listeners = new Set<() => void>();
 	readonly #sayListeners = new Set<(message: string) => void>();
-	readonly #waiting = new Map<string, (response: Response) => void>();
+	readonly #waiting = new Map<string, { resolve: (reply: Reply) => void; onProgress?: (update: Progress) => void }>();
 	readonly #closeListeners = new Set<() => void>();
 	#closed = false;
 
@@ -23,7 +26,7 @@ export class ServerConnection {
 		const closed = () => {
 			if (this.#closed) return;
 			this.#closed = true;
-			for (const [id, resolve] of this.#waiting) resolve({ id, ok: false, message: 'The board closed before answering' });
+			for (const [id, { resolve }] of this.#waiting) resolve({ id, ok: false, message: 'The board closed before answering' });
 			this.#waiting.clear();
 			for (const listener of this.#closeListeners) listener();
 		};
@@ -35,22 +38,52 @@ export class ServerConnection {
 		return this.#closed;
 	}
 
-	/** Send `request` and wait for its reply, giving up after `timeoutMs`. */
-	request(request: ServerRequest, { timeoutMs = 30_000 } = {}): Promise<Response> {
+	/**
+	 * Send `request` and wait for its reply, giving up after `timeoutMs` (none: wait as long as it takes). A command
+	 * goes with `context`, and says how it's going to `onProgress` meanwhile.
+	 */
+	request(
+		request: ServerRequest,
+		{ timeoutMs = 30_000, context, onProgress }: { timeoutMs?: number | null; context?: CommandContext; onProgress?: (update: Progress) => void } = {},
+	): Promise<Reply> {
 		const id = randomUUID();
 		if (this.#closed) return Promise.resolve({ id, ok: false, message: 'The board closed before answering' });
 		return new Promise(resolve => {
-			const timer = setTimeout(() => {
-				this.#waiting.delete(id);
-				// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
-				resolve({ id, ok: false, message: `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one` });
-			}, timeoutMs);
-			this.#waiting.set(id, response => {
-				clearTimeout(timer);
-				resolve(response);
+			const timer =
+				timeoutMs === null
+					? undefined
+					: setTimeout(() => {
+							this.#waiting.delete(id);
+							// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
+							resolve({ id, ok: false, message: `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one` });
+						}, timeoutMs);
+			this.#waiting.set(id, {
+				resolve: reply => {
+					clearTimeout(timer);
+					resolve(reply);
+				},
+				onProgress,
 			});
-			send(this.socket, { type: 'request', id, request });
+			send(this.socket, { type: 'request', id, request, ...(context && { context }) });
 		});
+	}
+
+	/**
+	 * Run a command, asking (`ask`) each question it stops at and sending it again with the answer, until it's done
+	 * or a question goes unanswered (null: cancelled).
+	 */
+	async command(
+		command: Command,
+		{ context = {}, ask, onProgress }: { context?: CommandContext; ask: (needs: Needs) => Promise<'y' | 'n' | null>; onProgress?: (update: Progress) => void },
+	): Promise<Reply> {
+		const answers = { ...context.answers };
+		for (;;) {
+			const reply = await this.request(command, { timeoutMs: null, context: { ...context, answers }, onProgress });
+			if (!reply.needs) return reply;
+			const answer = await ask(reply.needs);
+			if (!answer) return { id: reply.id, ok: true, message: 'Cancelled' };
+			answers[reply.needs.question] = answer;
+		}
 	}
 
 	/** Ask for the board's snapshot and its changes; resolves once the first snapshot has come. */
@@ -110,10 +143,15 @@ export class ServerConnection {
 			case 'say':
 				for (const listener of this.#sayListeners) listener(message.message);
 				return;
+			case 'progress': {
+				const { id, type: _, ...update } = message;
+				this.#waiting.get(id)?.onProgress?.(update);
+				return;
+			}
 			case 'reply': {
-				const resolve = this.#waiting.get(message.id);
+				const waiting = this.#waiting.get(message.id);
 				this.#waiting.delete(message.id);
-				resolve?.(message.response);
+				waiting?.resolve(message.response);
 			}
 		}
 	}
