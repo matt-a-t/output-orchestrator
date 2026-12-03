@@ -6,6 +6,7 @@ import { BOARD_CAN } from './client/board.js';
 import { connectServer } from './server/client.js';
 import type { Command } from './server/commands.js';
 import { ensureServer, SERVER_USAGE, serverCommand } from './server/command.js';
+import { WEB_USAGE, webCommand } from './server/webCommand.js';
 import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isRepo, loadState, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
 import { deltaCommand, noStyling } from './delta.js';
@@ -23,6 +24,7 @@ const USAGE = `usage:
   oo shell <id> [--here]      a shell on the thread's worktree in a new terminal tab (--here: in this one)
   oo delta                    set up delta's diff styling (shows what it adds first)
 ${SERVER_USAGE}
+${WEB_USAGE}
 ${THREAD_USAGE}`;
 
 /** Through the server if one is running (it owns state.json then), else straight to state.json. */
@@ -158,6 +160,8 @@ if (cmd === 'project') {
 	process.exit(await deltaCommand());
 } else if (cmd === 'server') {
 	process.exit(await serverCommand(args));
+} else if (cmd === 'web') {
+	process.exit(await webCommand(args));
 	// Ink and React are loaded only by what draws with them, so `oo server` and `oo thread` run without.
 } else if (cmd === 'view') {
 	process.exit(await (await import('./viewer.js')).viewCommand(args));
