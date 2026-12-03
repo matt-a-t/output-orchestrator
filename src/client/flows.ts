@@ -1,6 +1,7 @@
 // The keys whose popups (diffs, vim, the PR viewer) open in the client's tmux, before the server is sent what they
 // gave: approving a step, commenting on a diff, viewing a PR.
 
+import type { DiffKind } from '../git.js';
 import { openPrInBrowser } from '../prHost.js';
 import { reviewDiff, showDiff, showPr } from '../review.js';
 import { openShellTab } from '../shell.js';
@@ -16,7 +17,7 @@ const latest = (board: ClientBoard, thread: Thread) => board.state().threads.fin
  * d / D: the step's (uncommitted) or whole thread's diff, approving the step from it if asked. A step with no
  * changes but a checkpoint to tick off can be approved without them.
  */
-export const diffThread = (board: ClientBoard, thread: Thread, kind: 'step' | 'thread') =>
+export const diffThread = (board: ClientBoard, thread: Thread, kind: DiffKind) =>
 	inWorktree(
 		board,
 		thread,

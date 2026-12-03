@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Box, render, Text, useApp, useInput, type Key } from 'ink';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from './fieldText.js';
 import { fieldKey, fieldStep, isBack, isSubmit, nextField, type Edit } from './input.js';
-import type { CommitForm } from './popupForms.js';
+import { commitFormReply, readCommitFormText, type CommitForm } from './formText.js';
 
 /** `edit` is the focused field's (see fieldKey). */
 export type FormState = { values: [string, string]; field: 0 | 1; edit: Edit };
@@ -63,10 +63,10 @@ export async function commitFormCommand([file]: string[]): Promise<number> {
 		console.error('usage: oo commit-form <file>');
 		return 1;
 	}
-	const { message = '', note } = JSON.parse(readFileSync(file, 'utf8')) as { message?: string; note?: string };
+	const { message, note } = readCommitFormText(readFileSync(file, 'utf8'));
 	let result: CommitForm | null = null;
 	const app = render(<Form initial={message} note={note} onDone={r => (result = r)} />);
 	await app.waitUntilExit();
-	writeFileSync(file, JSON.stringify(result ?? { message: '', notes: '' }));
+	writeFileSync(file, commitFormReply(result ?? { message: '', notes: '' }));
 	return 0;
 }

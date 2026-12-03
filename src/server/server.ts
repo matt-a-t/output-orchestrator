@@ -1,18 +1,17 @@
-// The board's core served on a Unix socket (see protocol.ts), for `oo server` and, until it's a client
-// itself, the terminal board.
+// The board's core served on a Unix socket (see protocol.ts) for `oo server`: a thin transport on the hub (hub.ts).
 
 import { chmodSync, existsSync, rmSync } from 'node:fs';
-import { connect, createServer, type Socket } from 'node:net';
+import { connect, createServer } from 'node:net';
 import type { BoardCore } from '../core/core.js';
-import { errorMessage } from '../errors.js';
 import { PRIVATE_FILE } from '../state.js';
-import { Asker } from './asker.js';
-import { performOp, type CommandContext } from './commands.js';
-import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type Capability, type ClientMessage, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
+import { startHub, type Hub } from './hub.js';
+import { buildId, onMessages, socketFile, type ClientMessage } from './protocol.js';
 
 export type BoardServer = {
 	/** Where it listens. */
 	file: string;
+	/** What serves its clients, for another transport to attach its own to. */
+	hub: Hub;
 	/** Stop listening and drop every client. */
 	close: () => Promise<void>;
 };
@@ -42,113 +41,39 @@ export async function startServer(
 		if (await listening(file)) throw new Error(`An oo server is already listening on ${file}`);
 		rmSync(file, { force: true });
 	}
-	const clients = new Set<Socket>();
-	// The clients that subscribed: each change is diffed and serialized once, and the same line goes to them all.
-	const subscribers = new Set<Socket>();
-	const broadcast = (message: ServerMessage) => {
-		if (!subscribers.size) return;
-		const line = `${JSON.stringify(message)}\n`;
-		for (const socket of subscribers) if (!socket.destroyed && socket.writable) socket.write(line);
-	};
-	let last = core.snapshot();
-	// A run of changes in one tick goes as one patch.
-	let queued = false;
-	const flush = () => {
-		if (!queued) return;
-		queued = false;
-		const next = core.snapshot();
-		const patch = diffSnapshot(last, next);
-		last = next;
-		if (patch) broadcast({ type: 'patch', patch });
-	};
-	const unsubscribe = core.subscribe(() => {
-		if (queued) return;
-		queued = true;
-		setImmediate(flush);
-	});
-	const unsay = core.onSay(text => broadcast({ type: 'say', message: text }));
+	const hub = startHub(core, { build, onShutdown });
 	const server = createServer(socket => {
-		clients.add(socket);
-		// What it can show (its hello), and its requests' channels for their questions, by request id.
-		let can: Capability[] = [];
-		const askers = new Map<string, Asker>();
-		const drop = () => {
-			clients.delete(socket);
-			subscribers.delete(socket);
-			// Its questions are declined, so the commands asking them finish.
-			for (const asker of askers.values()) asker.close();
-			askers.clear();
-		};
-		socket.on('close', drop);
-		socket.on('error', drop);
-		send(socket, { type: 'hello', build, pid: process.pid });
-		onMessages<ClientMessage>(socket, message => {
-			if (message.type === 'hello') {
-				can = Array.isArray(message.can) ? message.can : [];
-				return;
-			}
-			if (message.type === 'answer') return askers.get(message.id)?.answer(message.askId, message.answer);
-			if (message.type === 'signal') {
-				const { type: _, id, ...signal } = message;
-				return askers.get(id)?.signal(signal);
-			}
-			if (message.type === 'subscribe') {
-				if (subscribers.has(socket)) return;
-				// The snapshot as it is now: a patch still queued from before it applies to it all the same.
-				send(socket, { type: 'snapshot', snapshot: toWire(core.snapshot()) });
-				subscribers.add(socket);
-				return;
-			}
-			if (message.type === 'request') {
-				const progress = (update: Progress) => send(socket, { type: 'progress', id: message.id, ...update });
-				const asker = new Asker(message.id, reply => send(socket, reply), () => can);
-				if (socket.destroyed) asker.close();
-				else askers.set(message.id, asker);
-				void answer(core, message.request, message.id, message.context ?? {}, progress, asker).then(response => {
-					asker.close();
-					askers.delete(message.id);
-					// What the request changed reaches the client before its reply does.
-					flush();
-					send(socket, { type: 'reply', id: message.id, response });
-					if (message.request.op === 'shutdown') onShutdown?.();
-				});
-			}
+		const client = hub.attach({
+			send: line => {
+				if (!socket.destroyed && socket.writable) socket.write(`${line}\n`);
+			},
+			close: () => socket.destroy(),
 		});
+		socket.on('close', client.drop);
+		socket.on('error', client.drop);
+		onMessages<ClientMessage>(socket, client.receive);
 	});
 	await new Promise<void>((resolve, reject) => {
-		server.once('error', reject);
+		server.once('error', err => {
+			hub.close();
+			reject(err);
+		});
 		server.listen(file, () => {
-			server.off('error', reject);
+			server.removeAllListeners('error');
 			resolve();
 		});
 	});
 	chmodSync(file, PRIVATE_FILE);
 	return {
 		file,
+		hub,
 		close: () =>
 			new Promise(resolve => {
-				unsubscribe();
-				unsay();
-				for (const socket of clients) socket.destroy();
+				hub.close();
 				server.close(() => {
 					rmSync(file, { force: true });
 					resolve();
 				});
 			}),
 	};
-}
-
-async function answer(
-	core: BoardCore,
-	request: ServerRequest,
-	id: string,
-	context: CommandContext,
-	progress: (update: Progress) => void,
-	asker: Asker,
-): Promise<Reply> {
-	try {
-		return await performOp(core, request, id, context, progress, asker);
-	} catch (err) {
-		return { id, ok: false, message: errorMessage(err) };
-	}
 }

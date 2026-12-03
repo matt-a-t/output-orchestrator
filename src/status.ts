@@ -165,6 +165,9 @@ ${THREAD_USAGE}
   Uncommitted changes move with the thread, so there's no need to commit first. This claude is closed and resumed
   in the project's checkout (or back in its worktree) once the turn ends, so finish what you're saying first. In a container
   (\`oo thread show\` lists one), Local just forwards ports and happens at once: start the dev server on the project's ports for the user to try.
+- **The user may be on their phone.** oo serves the board as a web page too, and they may be reading your reply,
+  approving your steps and commenting from it, or from the Claude app through Remote Control. So make the
+  summary that ends a step stand on its own: a path on the computer can't be opened from there, so say what's in it too.
   Never move a thread into or out of Local without asking.
 
 ## Asking about how the user works
@@ -180,8 +183,9 @@ where the time goes, read the files in \`~/.local/share/output-orchestrator\` (t
   including \`archived\` and \`ideas\`), \`local\` (\`on\`), \`pr\` (\`number\`, \`url\`), \`ticket\` (\`key\`), \`plan\` (the plan was edited)
   and \`removed\`. \`created\` lines marked \`backfilled: true\` are for threads made before history began: nothing they did
   before then is known, so leave them out of anything timed.
-- **\`events.jsonl\`**: one line per claude hook event in a thread, \`{thread, event, session, transcript, cwd, type, ts}\`,
+- **\`events.jsonl\`**: one line per claude hook event in a thread, \`{thread, event, session, transcript, cwd, type, remote, ts}\`,
   with \`event\` one of SessionStart, UserPromptSubmit, Stop, Notification, … and \`type\` the notification's type.
+  \`remote\` is the session's Remote Control id, on lines written while it had a Remote Control connection.
 - **Transcripts**: \`events.jsonl\` gives each session's transcript path (\`~/.claude/projects/…/<session>.jsonl\`), the
   conversation itself. Claude Code deletes them after \`cleanupPeriodDays\` (30 by default), so older ones may be gone.
 
@@ -219,6 +223,8 @@ export type HookEvent = {
 	/** Where claude was running. Missing from lines written before it was recorded. */
 	cwd?: string;
 	type?: string;
+	/** The session's Remote Control id while it had a connection (Claude Code's CLAUDE_CODE_BRIDGE_SESSION_ID). */
+	remote?: string;
 	ts: string;
 };
 

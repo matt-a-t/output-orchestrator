@@ -46,6 +46,8 @@ export type Snapshot = {
 	jobs: ReadonlyMap<string, Job>;
 	/** Each thread container's published ports (container port → host port), by container name, as last found. */
 	ports: ReadonlyMap<string, ReadonlyMap<number, number>>;
+	/** Each thread's claude's Remote Control session id while it has a connection: the app opens it at claude.ai/code/<id>. */
+	remotes: Record<string, string>;
 };
 
 /** The parts of the snapshot that aren't saved, which the polls keep current. */
@@ -107,7 +109,7 @@ export class BoardCore {
 		this.file = join(dir, 'state.json');
 		this.eventsFile = join(dir, 'events.jsonl');
 		this.#state = loadState(this.file, home);
-		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map(), ports: new Map(knownPorts) };
+		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map(), ports: new Map(knownPorts), remotes: {} };
 		this.recheck = unreviewedChecker(this);
 		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
 		this.board = boardOn(this, this.ui);
@@ -150,6 +152,7 @@ export class BoardCore {
 	snapshot = (): Snapshot => this.#snapshot;
 
 	statuses = (): Record<string, Status> => this.#snapshot.statuses;
+	remotes = (): Record<string, string> => this.#snapshot.remotes;
 	liveWindows = (): Set<string> => this.#snapshot.liveWindows;
 	runs = (): Map<string, RunStatus> => this.#snapshot.runs;
 	unreviewed = (): Set<string> => this.#snapshot.unreviewed;

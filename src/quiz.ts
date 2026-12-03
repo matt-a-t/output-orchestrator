@@ -6,7 +6,7 @@ import type { Thread } from './state.js';
 
 /** A graded quiz as it's kept on the thread, for z to show again. */
 export type QuizRecord = NonNullable<Thread['quiz']>;
-import { parseAnswerReply, parseResultsReply, score, type QuizFormInput } from './popupForms.js';
+import { parseAnswerReply, parseResultsReply, score, type QuizFormInput } from './formText.js';
 import { CLOSED, SKIPPED, type ProgressPopup } from './tmux.js';
 
 export { score };

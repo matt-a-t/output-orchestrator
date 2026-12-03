@@ -4,6 +4,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execa } from 'execa';
 import { BoardCore } from '../core/core.js';
+import { errorMessage } from '../errors.js';
 import { boardRunning, claimBoard } from '../requests.js';
 import { DATA_DIR } from '../state.js';
 import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from '../status.js';
@@ -11,6 +12,9 @@ import { insideTmux, labelWindow, SERVER_LABEL, SERVER_WINDOW } from '../tmux.js
 import { connectServer } from './client.js';
 import { socketFile } from './protocol.js';
 import { listening, startServer } from './server.js';
+import { startWeb, type WebServer } from './web.js';
+import { webPort } from './webCommand.js';
+import { webToken } from './webToken.js';
 
 export const SERVER_USAGE = `  oo server                   run the board (oo starts it in its own window when none is running)
   oo server stop              stop it; the board waits for it to come back
@@ -48,9 +52,11 @@ async function runServer(dir: string): Promise<number> {
 	const stop = () =>
 		(stopping ??= (async () => {
 			log('stopping');
+			await web?.close();
 			await server.close();
 			core.stop();
 		})().then(() => process.exit(0)));
+	let web: WebServer | undefined;
 	const server = await startServer(core, { onShutdown: () => void stop() });
 	core.onSay(log);
 	core.start();
@@ -58,6 +64,16 @@ async function runServer(dir: string): Promise<number> {
 	process.on('SIGTERM', () => void stop());
 	process.on('SIGHUP', () => void stop());
 	log(`listening on ${server.file}`);
+	// For the web page (oo web); a port that's taken leaves the board as it is, without it.
+	const port = webPort();
+	if (port) {
+		webToken(dir);
+		web = await startWeb(server.hub, { port, token: () => webToken(dir) }).catch((err: unknown) => {
+			log(`the web page isn't served: ${errorMessage(err)}`);
+			return undefined;
+		});
+		if (web) log(`serving the web page on http://127.0.0.1:${web.port} (oo web for its link)`);
+	}
 	// The server and the core's polls keep it running until stopped.
 	return new Promise<number>(() => {});
 }

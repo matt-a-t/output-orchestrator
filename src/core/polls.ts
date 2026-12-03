@@ -6,7 +6,7 @@ import { tmuxSnapshot, type RunStatus } from '../commands.js';
 import { isDirty, restoreChanges } from '../git.js';
 import { prHost } from '../prHost.js';
 import { loadState, stillSaved } from '../state.js';
-import { EventReader, fromThreadDir, nextStatus, type Status } from '../status.js';
+import { EventReader, fromThreadDir, nextStatus, type HookEvent, type Status } from '../status.js';
 import { threadDir } from '../threads.js';
 import { checkPr } from '../board/pr.js';
 import { CHECK_CONCURRENCY, SWEEP_INTERVAL, eachLimited, settled, threadsToCheck } from '../board/unreviewed.js';
@@ -42,7 +42,23 @@ export function restoreCarried(core: BoardCore): void {
 }
 
 /**
- * Fold claude hook events (see status.ts) into per-thread status and the latest claude session ID.
+ * Each thread's Remote Control session id after `events`: the last event's, dropped when a later one has none (the
+ * connection went) or the session ended. The same object when nothing changed.
+ */
+export function foldRemotes(remotes: Record<string, string>, events: HookEvent[]): Record<string, string> {
+	let next = remotes;
+	for (const e of events) {
+		const remote = e.event === 'SessionEnd' ? undefined : e.remote;
+		if (next[e.thread] === remote) continue;
+		next = { ...next };
+		if (remote) next[e.thread] = remote;
+		else delete next[e.thread];
+	}
+	return next;
+}
+
+/**
+ * Fold claude hook events (see status.ts) into per-thread status, the latest claude session ID and Remote Control id.
  * `sessionStarts` counts how many times each thread's claude has started this run, so waking can wait for the one it starts.
  * `statusSince` is when each thread's status last changed (ms), from the events' own times, so it holds across a board restart.
  */
@@ -65,6 +81,8 @@ export function startStatuses(core: BoardCore): () => void {
 		}
 		// Most events (each tool call while working) change nothing, and a new object would redraw the board.
 		if (changed) core.setLive({ statuses: { ...latest } });
+		const remotes = foldRemotes(core.remotes(), events);
+		if (remotes !== core.remotes()) core.setLive({ remotes });
 		const started = new Map<string, { sessionId: string; transcriptPath?: string }>();
 		for (const e of events) {
 			if (e.event === 'SessionStart') core.sessionStarts.set(e.thread, (core.sessionStarts.get(e.thread) ?? 0) + 1);

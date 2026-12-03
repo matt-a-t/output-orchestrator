@@ -23,6 +23,8 @@ process.stdin.on('end', () => {
 			transcript: data.transcript_path,
 			cwd: data.cwd,
 			type: data.notification_type,
+			// The session's Remote Control id, set by Claude Code only while it's connected (left out otherwise).
+			remote: process.env.CLAUDE_CODE_BRIDGE_SESSION_ID || undefined,
 			ts: new Date().toISOString(),
 		});
 		// Private, like the rest of oo's data (state.ts's ensureDataDir and PRIVATE_FILE).

@@ -4,13 +4,12 @@ import { join } from 'node:path';
 import { commandsText, parseCommands } from './commands.js';
 import type { ProjectCommand } from './state.js';
 import { popup, shellQuote } from './tmux.js';
+import { uncommented } from './formText.js';
+
+// The PR's text is formText.ts's.
+export { parsePr, prText, type PrDraft } from './formText.js';
 
 export const EDITOR = process.env.VISUAL || process.env.EDITOR || 'vim';
-
-/** The lines of `text` minus those starting with `# `, which are notes for whoever's editing it. */
-function uncommented(text: string): string[] {
-	return text.split('\n').filter(l => !l.startsWith('# '));
-}
 
 /** Run `editor` on a file holding `text` in a popup; returns what the file holds once it exits. */
 async function editInPopup(text: string, editor: string, title: string): Promise<string> {
@@ -58,28 +57,4 @@ export async function editCommands(commands: ProjectCommand[], project: string):
 		'# Lines starting with "# " are ignored.',
 	];
 	return parseCommands(await editLines([commandsText(commands), '', ...help, ''].join('\n'), ' commands '));
-}
-
-export type PrDraft = { title: string; body: string };
-
-/** The text to edit for a PR: its title (first line), its body (the rest), and `# ` notes such as `note`. */
-export function prText(draft: PrDraft, branch: string, note?: string): string {
-	return [
-		draft.title,
-		'',
-		draft.body,
-		'',
-		...(note ? [`# ${note}`] : []),
-		`# Line 1: PR title. Everything after: body. The branch ${branch} is pushed on save.`,
-		'# Leave the title empty to cancel.',
-		'',
-	].join('\n');
-}
-
-/** Read back prText once edited. Returns null if the title is left empty. */
-export function parsePr(text: string): PrDraft | null {
-	const lines = uncommented(text);
-	const title = lines.shift()?.trim() ?? '';
-	if (!title) return null;
-	return { title, body: lines.join('\n').trim() };
 }

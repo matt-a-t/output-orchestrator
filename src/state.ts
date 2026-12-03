@@ -5,26 +5,29 @@ import { execaSync } from 'execa';
 import { z } from 'zod';
 import { recordHistory } from './history.js';
 
-export const COLUMNS = ['planned', 'active', 'polish', 'pr', 'followup', 'done'] as const;
-export const COLUMN_LABELS: Record<Column, string> = {
-	ideas: 'IDEAS',
-	planned: 'PLANNED',
-	active: 'ACTIVE',
-	polish: 'POLISH',
-	pr: 'PR',
-	followup: 'FOLLOW-UP',
-	done: 'DONE',
-	archived: 'ARCHIVED',
-};
+import { ALL_COLUMNS, PRIORITIES, TODO_STATUSES, type Priority } from './boardRules.js';
+
+// The rules both clients need, defined where the web page can bundle them; imported from here as they always were.
+export {
+	ALL_COLUMNS,
+	COLUMN_LABELS,
+	COLUMNS,
+	hidden,
+	PRIORITIES,
+	PRIORITY_MARKS,
+	TODO_MARKS,
+	TODO_STATUSES,
+	UNVERIFIED_SENDER,
+	USER_SENDER,
+	type Column,
+	type Priority,
+	type TodoStatus,
+} from './boardRules.js';
+
 export const LOCAL_LABEL = 'LOCAL';
 export const COLORS = ['cyan', 'magenta', 'yellow', 'green', 'blue', 'red', 'white'] as const;
 
-// IDEAS (before Planned) shelves a thread worth keeping but not planned yet, ARCHIVED (after Done) one that's
-// finished with. Both are hidden until I / A shows them, and their threads have no worktree or window.
-export const ALL_COLUMNS = ['ideas', ...COLUMNS, 'archived'] as const;
 const ColumnSchema = z.enum(ALL_COLUMNS);
-export type Column = z.infer<typeof ColumnSchema>;
-export const hidden = (column: Column) => column === 'ideas' || column === 'archived';
 
 /** Shell commands a project runs when things happen on the board (see hooks.ts). */
 export const HOOK_EVENTS = ['newThread', 'worktreeCreated', 'enterLocal', 'leaveLocal', 'enterPolish', 'leavePolish'] as const;
@@ -96,37 +99,20 @@ export type Project = z.infer<typeof ProjectSchema>;
 
 export const DEFAULT_WAKE_PROMPT = 'You were interrupted (your session was closed). Pick up where you left off and keep going.';
 
-/**
- * A thread's checkpoints: each is worked on (active), handed over (review), then approved and committed (done).
- * Ones `afterMerge` (deploying, queries against prod, verifying it, updating docs) wait for the PR to merge,
- * which moves the thread to Follow-up and wakes its claude for them.
- */
-export const TODO_STATUSES = ['pending', 'active', 'review', 'done'] as const;
-export type TodoStatus = (typeof TODO_STATUSES)[number];
+// A thread's checkpoints (see TODO_STATUSES).
 const TodoSchema = z.object({ subject: z.string(), status: z.enum(TODO_STATUSES), afterMerge: z.boolean().optional() });
 export type Todo = z.infer<typeof TodoSchema>;
-/**
- * A message from another thread's claude, held until it's put to this thread's claude. `from` is the
- * sending thread's id, USER_SENDER for ones the board writes itself, or UNVERIFIED_SENDER for
- * `oo thread send` from outside any thread, which could be anyone (or any claude) with a shell.
- */
-export const USER_SENDER = 'user';
-export const UNVERIFIED_SENDER = 'unverified';
+/** A message from another thread's claude, held until it's put to this thread's claude (see USER_SENDER for `from`). */
 const MessageSchema = z.object({ from: z.string(), text: z.string(), ts: z.string(), delivered: z.boolean() });
 export type Message = z.infer<typeof MessageSchema>;
 
-/** How soon a thread wants doing: each column shows high first and low last, in J/K order within each. */
-export const PRIORITIES = ['high', 'normal', 'low'] as const;
-export type Priority = (typeof PRIORITIES)[number];
-// How cards and `oo thread list` mark them: a red ▲ for high, a grey ▽ for low.
-export const PRIORITY_MARKS: Record<Priority, string> = { high: '▲', normal: '', low: '▽' };
+// How cards colour their priority marks: a red ▲ for high, a grey ▽ for low.
 export const PRIORITY_COLORS: Record<Priority, string | undefined> = { high: 'red', normal: undefined, low: 'gray' };
 
 /** Where a thread was started: the board's new-thread form (a), `oo thread add` (from claude or a shell) or imported with i. */
 export const ORIGINS = ['board', 'cli', 'import'] as const;
 export type Origin = (typeof ORIGINS)[number];
 
-export const TODO_MARKS: Record<TodoStatus, string> = { pending: '○', active: '▸', review: '●', done: '✓' };
 
 const ThreadSchema = z.preprocess(
 	// Local used to be a column, "uitest", between Polish and PR.
