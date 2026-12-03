@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Key } from 'ink';
 import { parseQuiz } from './quiz.js';
-import { answerKey, parseAnswerReply, parseResultsReply, resultsKey, startAnswers, type AnswerState } from './quizForm.js';
+import { parseAnswerReply, parseResultsReply } from './popupForms.js';
+import { answerKey, resultsKey, startAnswers, type AnswerState } from './quizForm.js';
 
 const key = (k: Partial<Key> = {}) => k as Key;
 const quiz = parseQuiz(

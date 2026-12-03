@@ -26,9 +26,12 @@ export async function syncWorktree(board: Board, thread: Thread, from?: Column) 
 	await board.refreshWindows();
 }
 
-/** Run fn in the thread's worktree (or an imported thread's directory), if it has one; `git` if fn needs the thread's branch. */
+/**
+ * Run fn in the thread's worktree (or an imported thread's directory), if it has one; `git` if fn needs the
+ * thread's branch. On the server (a board with `recheckUnreviewed`), what's left to review is checked again after.
+ */
 export const inWorktree = (
-	board: Board,
+	board: Pick<Board, 'run' | 'state' | 'setMessage'> & Partial<Pick<Board, 'recheckUnreviewed'>>,
 	thread: Thread,
 	fn: (cwd: string) => Promise<void>,
 	{ git = false, label }: { git?: boolean; label?: string } = {},
@@ -42,7 +45,7 @@ export const inWorktree = (
 				return await fn(dir);
 			} finally {
 				// A commit or rebase changes what's left to review.
-				if (git) board.recheckUnreviewed(thread.id);
+				if (git) board.recheckUnreviewed?.(thread.id);
 			}
 		}
 		if (thread.local) return board.setMessage(`✗ ${unknownProject(thread.project)}`);

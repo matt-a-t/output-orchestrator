@@ -5,13 +5,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { boardOn, type Board, type BoardUi } from '../board/board.js';
 import { sweepContainers } from '../board/containers.js';
+import { knownPorts, onPortsChange } from '../container.js';
 import { startFreshStarts } from '../board/claude.js';
 import { startIdleClose } from '../board/idle.js';
 import { jobTracker, type Job, type Jobs } from '../board/jobs.js';
 import { startPendingLocal } from '../board/local.js';
 import { startMessageDelivery } from '../board/messages.js';
-import { startRequests } from '../board/requests.js';
+import { requestQueue, startRequests } from '../board/requests.js';
 import type { RunStatus } from '../commands.js';
+import type { Request, Response } from '../requests.js';
 import type { PrStatus } from '../prHost.js';
 import { COLUMNS, DATA_DIR, loadState, saveState, type Column, type Project, type Saved, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
@@ -42,6 +44,8 @@ export type Snapshot = {
 	merge: Record<string, PrStatus>;
 	/** What each thread is doing in the background (see jobs.ts), by thread id. */
 	jobs: ReadonlyMap<string, Job>;
+	/** Each thread container's published ports (container port → host port), by container name, as last found. */
+	ports: ReadonlyMap<string, ReadonlyMap<number, number>>;
 };
 
 /** The parts of the snapshot that aren't saved, which the polls keep current. */
@@ -78,26 +82,23 @@ export class BoardCore {
 	// `oo thread local` moves waiting for the thread's claude to finish its turn: thread id → entering.
 	readonly pendingLocal = new Map<string, boolean>();
 	#jobs: Jobs;
-	#client: (() => BoardUi) | undefined;
 	/**
-	 * The UI the core's own loops act with. Their messages go to every client (`say`). Being busy, questions and
-	 * what's shown are the attached client's (`attach`); with none, nothing shows as busy and questions are declined.
+	 * The UI the core's own loops act with. Their messages go to every client (`say`). No client answers their
+	 * questions (a client's commands ask their own, see server/commands.ts), so those are declined, saying so;
+	 * and nothing is on anyone's screen for them to show.
 	 */
 	readonly ui: BoardUi = {
 		setMessage: message => this.say(message),
-		setBusy: label => this.#client?.().setBusy(label),
-		ask: (question, yes, no) => {
-			const client = this.#client?.();
-			if (client) return client.ask(question, yes, no);
-			this.say(`⚠ ${question} — no board open to answer, so not done`);
-		},
-		shown: () => this.#client?.().shown() ?? [],
-		shownColumns: () => this.#client?.().shownColumns() ?? COLUMNS,
-		showAtEnd: column => this.#client?.().showAtEnd(column),
-		openDetails: (thread, tab) => this.#client?.().openDetails(thread, tab),
+		setBusy: () => {},
+		ask: question => this.say(`⚠ ${question} — nobody to answer that, so not done`),
+		shown: () => [],
+		shownColumns: () => COLUMNS,
+		showAtEnd: () => {},
 	};
 	/** The board the core's loops act on. */
 	readonly board: Board;
+	/** Apply an `oo thread …` request, after those before it (see requestQueue). */
+	readonly request: (request: Request) => Promise<Response>;
 
 	/** The board kept in `dir`, with its home project at `home` (DATA_DIR and ~, unless a test gives its own). */
 	constructor(dir = DATA_DIR, { home = homedir() } = {}) {
@@ -106,10 +107,11 @@ export class BoardCore {
 		this.file = join(dir, 'state.json');
 		this.eventsFile = join(dir, 'events.jsonl');
 		this.#state = loadState(this.file, home);
-		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map() };
+		this.#snapshot = { state: this.#state, statuses: {}, liveWindows: new Set(), runs: new Map(), unreviewed: new Set(), merge: {}, jobs: new Map(), ports: new Map(knownPorts) };
 		this.recheck = unreviewedChecker(this);
 		this.#jobs = jobTracker(this.say, jobs => this.#changed({ jobs }));
 		this.board = boardOn(this, this.ui);
+		this.request = requestQueue(this);
 		// As loaded, with anything loading fills in (the home project), like every later change.
 		this.#scheduleSave();
 	}
@@ -130,6 +132,7 @@ export class BoardCore {
 			startMessageDelivery(this),
 			startFreshStarts(this),
 			startPendingLocal(this),
+			onPortsChange(() => this.#changed({ ports: new Map(knownPorts) })),
 		];
 	}
 
@@ -152,23 +155,13 @@ export class BoardCore {
 	unreviewed = (): Set<string> => this.#snapshot.unreviewed;
 	merge = (): Record<string, PrStatus> => this.#snapshot.merge;
 	jobs = (): ReadonlyMap<string, Job> => this.#snapshot.jobs;
+	ports = (): ReadonlyMap<string, ReadonlyMap<number, number>> => this.#snapshot.ports;
 
 	/**
 	 * Run fn in the background as the thread's job, refused (with a message) while it has one; see jobTracker.
 	 * Key handlers `void` it; a request awaits it.
 	 */
 	startJob = (thread: Thread, job: Job, fn: () => Promise<void>): Promise<void> => this.#jobs.startJob(thread, job, fn);
-
-	/**
-	 * Show the core's questions, busy line and what's on screen through `ui` (the latest, each time), until the
-	 * returned function is called. One client at a time: the terminal board.
-	 */
-	attach = (ui: () => BoardUi): (() => void) => {
-		this.#client = ui;
-		return () => {
-			if (this.#client === ui) this.#client = undefined;
-		};
-	};
 
 	/** Tell the clients something, for their message line. */
 	say = (message: string): void => {

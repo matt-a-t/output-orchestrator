@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Box, renderToString, Text } from 'ink';
 import { newThreadForm } from '../newThreadForm.js';
 import type { Project, State } from '../state.js';
-import type { Board } from './board.js';
+import type { ClientBoard } from '../client/board.js';
 import { Footer } from './footer.js';
 import { NewThread } from './newThread.js';
 
@@ -11,7 +11,7 @@ const project: Project = {
 	name: 'app', abbrev: '', path: '/tmp/app', worktrees: true, color: 'cyan', wakePrompt: '', closeIdleAfter: 30, hooks: {}, commands: [], tracker: 'none', jiraSite: '', jiraProject: '',
 };
 // Only what the form reads while it renders.
-const board = { project: () => project, state: () => ({ projects: [project] }) as unknown as State, setMessage: () => {} } as unknown as Board;
+const board = { project: () => project, state: () => ({ projects: [project] }) as unknown as State, setMessage: () => {} } as unknown as ClientBoard;
 
 test('wraps a long prompt onto its own lines, above the priority row', () => {
 	const prompt = 'fix the thing that breaks when the prompt is long enough to wrap END';

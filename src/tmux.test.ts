@@ -20,10 +20,11 @@ test('accepts versions it cannot read', () => {
 	assert.ok(tmuxVersionOk(''));
 });
 
-test('closes thread and hook windows, not the board or the user\'s', () => {
+test('closes thread and hook windows, not the board, its server or the user\'s', () => {
 	assert.ok(isOoWindow('oo-12'));
 	assert.ok(isOoWindow('oo-hook-oo-new'));
 	assert.ok(!isOoWindow('oo-board'));
+	assert.ok(!isOoWindow('oo-server'));
 	assert.ok(!isOoWindow('vim'));
 	assert.ok(!isOoWindow('foo-1'));
 });

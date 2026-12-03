@@ -1,45 +1,39 @@
 // Reviewing a thread's changes: diffs, comments, approving a step, and rebasing it on main.
 
-import { COMMIT_FORM, type CommitForm } from '../commitForm.js';
+import type { CommitForm } from '../popupForms.js';
 import { errorMessage, stillWorking } from '../errors.js';
-import { commit, currentRef, forcePushBranch, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
-import { reviewDiff, showDiff, writeCommit } from '../review.js';
+import { commit, currentRef, forcePushBranch, hasStaged, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
 import { USER_SENDER, type Thread } from '../state.js';
 import { approvedPrompt } from '../threadCommand.js';
 import { applyRequest, approvedTodo, conflictPrompt, merged, setTodoStatus, withDrafts } from '../threads.js';
-import { pasteInto, progressPopup, threadWindowName, windowNames } from '../tmux.js';
-import type { Binding } from './bindings.js';
-import { onThread, type Board } from './board.js';
+import { pasteInto, threadWindowName, windowNames } from '../tmux.js';
+import type { Board } from './board.js';
 import { stalled, wakeThread } from './claude.js';
 import { checkPr } from './pr.js';
 import { inWorktree } from './worktree.js';
 
 /**
- * Approve the step: stage everything in `cwd`, have claude draft the message, and commit it once
- * it's edited in the commit form. A claude at its prompt is then told to move on (or stop, after the
- * last step), with any comments from the form; a busy claude gets that as a message in its inbox, and a
- * closed one is woken to hear it.
+ * Approve the step with its message already written (by a client, in its own commit form, after stageStep):
+ * commit what stageStep staged, the changes that were reviewed (not any claude made since), tick off its
+ * checkpoint and tell claude to move on.
  */
-export async function approveStep(board: Board, cwd: string, thread: Thread) {
-	if (!(await stageAll(cwd))) return board.setMessage('Nothing to commit');
+export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm) {
 	const waiting = await atPrompt(board, thread);
-	let form: CommitForm | null;
-	const progress = progressPopup(' commit ', COMMIT_FORM);
-	try {
-		// The stored thread, for a draft claude saved after this copy was taken.
-		form = await writeCommit(progress, cwd, board.state().threads.find(t => t.id === thread.id) ?? thread);
-		if (!form) return board.setMessage('⚠ Commit cancelled (changes left staged)');
-		progress.status('committing');
-		await commit(cwd, `${form.message}\n`);
-	} finally {
-		await progress.close();
-	}
+	if (!(await hasStaged(cwd))) return board.setMessage('Nothing to commit');
+	await commit(cwd, `${form.message}\n`);
 	const done = await finishStep(board, thread, waiting, form.message, form.notes);
 	board.setMessage(`Committed step on ${thread.branch ?? cwd}${done}${form.notes ? ' (with your comments)' : ''}`);
 }
 
+/** Stage the step's changes, for its commit message to be written from; whether there were any. */
+export async function stageStep(board: Board, cwd: string): Promise<boolean> {
+	const staged = await stageAll(cwd);
+	if (!staged) board.setMessage('Nothing to commit');
+	return staged;
+}
+
 /** y after d on a step with no changes: tick off its checkpoint and tell claude, with nothing to commit. */
-async function approveWithoutChanges(board: Board, cwd: string, thread: Thread) {
+export async function approveWithoutChanges(board: Board, cwd: string, thread: Thread) {
 	const done = await finishStep(board, thread, await atPrompt(board, thread));
 	board.setMessage(`Marked step done on ${thread.branch ?? cwd}${done}`);
 }
@@ -94,43 +88,13 @@ function wakeToTell(board: Board, thread: Thread, prompt: string): string {
 	return ' · waking claude to hear it';
 }
 
-/**
- * d / D: the step's (uncommitted) or whole thread's diff, approving the step from it if asked. A step
- * with no changes but a checkpoint to tick off can be approved without them.
- */
-export const diffThread = (board: Board, thread: Thread, kind: 'step' | 'thread') =>
-	inWorktree(
-		board,
-		thread,
-		async cwd => {
-			const result = await showDiff(cwd, kind, thread);
-			if (result === 'empty') {
-				const todos = board.state().threads.find(t => t.id === thread.id)?.todos ?? [];
-				const item = approvedTodo(todos);
-				if (kind === 'step' && item !== -1) return board.ask(`No step changes — mark "${todos[item]!.subject}" done?`, () => void approveWithoutChanges(board, cwd, thread));
-				board.setMessage(`No ${kind} changes`);
-			}
-			if (result === 'approved') await approveStep(board, cwd, thread);
-		},
-		{ git: true },
-	);
-
-/** c: comment on the diff in vim and send the comments to the thread's claude, waking it if it's closed. */
-export const commentOnDiff = (board: Board, thread: Thread) =>
-	inWorktree(
-		board,
-		thread,
-		async cwd => {
-			const window = threadWindowName(thread.id);
-			const feedback = await reviewDiff(cwd, thread);
-			if (feedback === null) return board.setMessage('No changes');
-			if (!feedback) return board.setMessage('No comments');
-			if (!(await windowNames()).includes(window)) return board.setMessage(`Sent comments to #${thread.id}${wakeToTell(board, thread, feedback)}`);
-			await pasteInto(window, feedback);
-			board.setMessage(`Sent comments to #${thread.id}`);
-		},
-		{ git: true },
-	);
+/** Put comments on the diff to the thread's claude, waking it to hear them if it's closed. */
+export async function sendComments(board: Board, thread: Thread, feedback: string) {
+	const window = threadWindowName(thread.id);
+	if (!(await windowNames()).includes(window)) return board.setMessage(`Sent comments to #${thread.id}${wakeToTell(board, thread, feedback)}`);
+	await pasteInto(window, feedback);
+	board.setMessage(`Sent comments to #${thread.id}`);
+}
 
 /**
  * u: rebase the thread's branch on origin's default branch, or the branch it builds on (see rebaseTarget),
@@ -166,14 +130,3 @@ export const updateFromMain = (board: Board, thread: Thread) =>
 		},
 		{ git: true, label: 'rebasing' },
 	);
-
-export const reviewKeys: Binding[] = [
-	{ key: 'd', run: onThread((board, thread) => diffThread(board, thread, 'step')), help: { section: 'Reviewing', keys: 'd / D', what: 'step / whole thread diff' } },
-	{ key: 'D', run: onThread((board, thread) => diffThread(board, thread, 'thread')) },
-	{ key: 'c', run: onThread(commentOnDiff), help: { section: 'Reviewing', what: 'comment on the diff in vim' } },
-	{
-		key: 'u',
-		run: onThread(updateFromMain),
-		help: { section: 'Board', what: 'rebase on origin/main, or the branch it builds on (pushes a PR; conflicts go to claude)' },
-	},
-];

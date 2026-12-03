@@ -4,6 +4,8 @@ import { delimiter, join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { execa } from 'execa';
 import { boardOn, type Board, type BoardData, type BoardUi } from './board/board.js';
+import type { ClientBoard } from './client/board.js';
+import type { Reply } from './server/protocol.js';
 import { jobTracker } from './board/jobs.js';
 import type { PrStatus } from './prHost.js';
 import { COLUMNS, saveState, type State, type Thread } from './state.js';
@@ -80,6 +82,7 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		pendingLocal: new Map(),
 		jobs,
 		startJob,
+		ports: () => new Map(),
 	};
 	const ui: BoardUi = {
 		setMessage: say,
@@ -88,9 +91,26 @@ export function fakeBoard(state: State, overrides: Partial<Board> = {}): Board &
 		shown: () => current.threads,
 		shownColumns: () => COLUMNS,
 		showAtEnd: () => {},
-		openDetails: () => {},
 	};
 	return { ...boardOn({ ...data, ...overrides }, { ...ui, ...overrides }), ...overrides, messages, merge: () => merge };
+}
+
+/**
+ * fakeBoard as a client sees it (see client/board.ts): the commands and requests it sends are recorded, and
+ * answered with `reply`.
+ */
+export function fakeClientBoard(
+	state: State,
+	overrides: Partial<ClientBoard> = {},
+	reply: Omit<Reply, 'id'> = { ok: true, message: '' },
+): ClientBoard & { messages: string[]; sent: unknown[] } {
+	const board = fakeBoard(state);
+	const sent: unknown[] = [];
+	const answer = async (request: unknown): Promise<Reply> => {
+		sent.push(request);
+		return { id: '', ...reply };
+	};
+	return { ...board, openDetails: () => {}, command: answer, request: answer, ...overrides, messages: board.messages, sent };
 }
 
 /** Run git in `cwd`, with an identity so commits work anywhere. */

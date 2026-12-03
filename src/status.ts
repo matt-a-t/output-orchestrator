@@ -32,7 +32,7 @@ const PROMPT_HOOK = ooHook('promptHook');
 export const OO_COMMAND = [
 	process.execPath,
 	...(fromSource ? process.execArgv : []),
-	fileURLToPath(new URL(fromSource ? './cli.tsx' : './cli.js', import.meta.url)),
+	fileURLToPath(new URL(fromSource ? './cli.ts' : './cli.js', import.meta.url)),
 ];
 
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'];

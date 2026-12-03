@@ -7,7 +7,7 @@ import { Box, Text, measureElement, useInput, useWindowSize, type DOMElement, ty
 import { loop } from '../input.js';
 import { mouse, type MouseEvent } from '../mouse.js';
 import { scrollBar, scrollWindow, TRACK } from '../scroll.js';
-import type { Board } from './board.js';
+import type { ClientBoard } from '../client/board.js';
 import { LIST_TOP } from './card.js';
 import { useDoubleClick } from './doubleClick.js';
 
@@ -25,7 +25,7 @@ export function ScrollBar({ total, first, shown, height }: { total: number; firs
 }
 
 type Props<T> = {
-	board: Board;
+	board: ClientBoard;
 	items: T[];
 	/** Its React key, and what a double-click has to land on twice. */
 	itemKey: (item: T) => string;

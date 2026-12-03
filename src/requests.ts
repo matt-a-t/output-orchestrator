@@ -1,13 +1,16 @@
 // How `oo thread …` changes the board while it's running. The board keeps state in memory and
 // overwrites state.json whenever it saves, so nothing else may write that file meanwhile: the CLI
-// appends a request to requests.jsonl instead, the board applies it and appends a response.
+// sends it a request over its socket (see server/), or where that can't be reached (from a thread's
+// container), appends one to requests.jsonl, which the board applies, appending a response.
 import { randomUUID } from 'node:crypto';
 import type { TicketRequest } from './tickets.js';
 import { appendFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { JsonlReader } from './jsonl.js';
+import { connectServer } from './server/client.js';
 import type { TodoItem } from './threads.js';
+import type { QuizRecord } from './quiz.js';
 import { DATA_DIR, ensureDataDir, PRIVATE_FILE, type Column, type Priority, type Thread, type TodoStatus } from './state.js';
 
 /** Thread ids and project names are resolved by the CLI, so the board doesn't need its cwd. */
@@ -19,7 +22,9 @@ export type Request =
 	// Only the board can do this one (it checks out, moves claude and runs hooks); 'toggle' is what o does.
 	| { id: string; op: 'local'; thread: string; local: boolean | 'toggle' }
 	// Board-only too (it pushes, opens the PR and runs hooks); without a body, claude drafts the PR, and the title too unless given.
-	| { id: string; op: 'pr'; thread: string; title?: string; body?: string }
+	// `quiz`: the pop quiz a client took before writing the description, kept on the thread for z (see popQuiz).
+	// `asWritten`: the title and body are final, the ticket's prefix and link already in them or taken out by hand.
+	| { id: string; op: 'pr'; thread: string; title?: string; body?: string; quiz?: QuizRecord; asWritten?: boolean }
 	| { id: string; op: 'plan'; thread: string; plan: string }
 	// Set or replace the thread's ticket, or with null clear it; the branch follows it while that's safe (see renameBranch).
 	| { id: string; op: 'ticket'; thread: string; ticket: TicketRequest | null }
@@ -111,9 +116,12 @@ const REQUEST_OPS = ['add', 'move', 'local', 'pr', 'plan', 'ticket', 'priority',
 const allOps: [Exclude<Request['op'], (typeof REQUEST_OPS)[number]>] extends [never] ? true : never = true;
 void allOps;
 
-const isKnownOp = (op: string): op is Request['op'] => (REQUEST_OPS as readonly string[]).includes(op);
+export const isKnownOp = (op: string): op is Request['op'] => (REQUEST_OPS as readonly string[]).includes(op);
 const isAnyRequest = (r: any) => typeof r.id === 'string' && typeof r.op === 'string';
 const isResponse = (r: any) => typeof r.id === 'string' && typeof r.ok === 'boolean';
+
+/** What the board says to a request from a CLI built after it started. */
+export const unknownOp = (op: string) => `The running board doesn't know \`oo thread ${op}\`; restart it (oo server restart) to pick up the new version`;
 
 /**
  * The board's side: new requests since the last read. One it doesn't know (from a CLI built after the
@@ -129,8 +137,7 @@ export class RequestReader {
 	read(): Request[] {
 		return this.reader.read().filter((request): request is Request => {
 			if (isKnownOp(request.op)) return true;
-			const message = `The running board doesn't know \`oo thread ${request.op}\`; restart it (q, then oo) to pick up the new version`;
-			respond({ id: request.id, ok: false, message }, this.dir);
+			respond({ id: request.id, ok: false, message: unknownOp(request.op) }, this.dir);
 			return false;
 		});
 	}
@@ -143,10 +150,33 @@ export function respond(response: Response, dir = DATA_DIR): void {
 export type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
 
 /**
- * The CLI's side: send the request and wait for the board's response. Gives up after `timeoutMs`
- * (creating a worktree can take a while) or as soon as the board stops running.
+ * The CLI's side: send the request and wait for the board's response, over its socket if it can be reached,
+ * else through requests.jsonl. Gives up after `timeoutMs` (creating a worktree can take a while) or as soon as
+ * the board stops running.
  */
 export async function sendRequest(
+	request: DistributiveOmit<Request, 'id'>,
+	{ dir = DATA_DIR, timeoutMs = 30_000, pollMs = 100 } = {},
+): Promise<Response> {
+	const server = await connectServer(dir);
+	if (server) {
+		try {
+			return await server.request(request, { timeoutMs });
+		} finally {
+			server.close();
+		}
+	}
+	return sendRequestFile(request, { dir, timeoutMs, pollMs });
+}
+
+/** What a request gets when the board stops before answering it. */
+export const CLOSED_BEFORE_ANSWERING = 'The board closed before answering';
+/** What a request gets when the board takes longer than `timeoutMs` to answer it. */
+// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
+export const noAnswerWithin = (timeoutMs: number) => `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one`;
+
+/** sendRequest through requests.jsonl, for a board whose socket can't be reached. */
+async function sendRequestFile(
 	request: DistributiveOmit<Request, 'id'>,
 	{ dir = DATA_DIR, timeoutMs = 30_000, pollMs = 100 } = {},
 ): Promise<Response> {
@@ -159,9 +189,8 @@ export async function sendRequest(
 	while (Date.now() < deadline) {
 		const response = reader.read().find(r => r.id === id);
 		if (response) return response;
-		if (!boardRunning(dir)) return { id, ok: false, message: 'The board closed before answering' };
+		if (!boardRunning(dir)) return { id, ok: false, message: CLOSED_BEFORE_ANSWERING };
 		await sleep(pollMs);
 	}
-	// The board applies requests one at a time, so this one may be queued behind a slow pr, local or hook.
-	return { id, ok: false, message: `The board didn't answer within ${timeoutMs / 1000}s; it may be busy with another request and still apply this one` };
+	return { id, ok: false, message: noAnswerWithin(timeoutMs) };
 }

@@ -6,15 +6,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { stillWorking, unknownProject } from '../errors.js';
 import { DEFAULT_WAKE_PROMPT, hidden, type Thread } from '../state.js';
 import { CLAUDE_SETTINGS_FILE, CONTAINER_SETTINGS_FILE, SKILL_PROMPT_FILE } from '../status.js';
-import { containerName, containerProject, forThread, stopKeyed, threadShell } from '../container.js';
+import { containerName, containerProject, forThread, stopKeyed } from '../container.js';
 import { inCheckout, threadDir } from '../threads.js';
 import { killWindow, openWindow, pasteInto, threadWindowLabel, threadWindowName, windowNames } from '../tmux.js';
 import { cacheLeft, contextUse, formatTokens, LARGE_CONTEXT, recentlyActive, shortDuration, type ContextUse } from '../transcripts.js';
-import type { Binding } from './bindings.js';
-import { onThread, type Board } from './board.js';
+import type { Board } from './board.js';
 import type { Job } from './jobs.js';
-import { createWorktree, inWorktree } from './worktree.js';
-import { openShellTab } from '../shell.js';
+import { createWorktree } from './worktree.js';
 
 export type PermissionMode = 'plan' | 'auto';
 
@@ -57,7 +55,7 @@ function askBeforeColdResume(board: Board, thread: Thread, start: (fresh: boolea
  * Closed while claude was still working, e.g. its window was killed. Still working with no window
  * covers a claude killed too hard to report SessionEnd.
  */
-export function stalled(board: Board, thread: Thread) {
+export function stalled(board: Pick<Board, 'statuses' | 'liveWindows'>, thread: Thread) {
 	const status = board.statuses()[thread.id];
 	return !board.liveWindows().has(threadWindowName(thread.id)) && (status === 'interrupted' || status === 'working');
 }
@@ -217,21 +215,6 @@ export function wakeStalled(board: Board, threads: Thread[]) {
 		if (woken.length > 1) board.setMessage(failed.length ? `⚠ Woke all but ${ids(failed)}` : `Woke ${ids(woken)}`);
 	});
 }
-
-/** M-s: a shell on the thread's worktree in a new terminal tab (see openShellTab). */
-export const openShell = (board: Board, thread: Thread) =>
-	inWorktree(board, thread, async () => board.setMessage(await openShellTab(thread)));
-
-export const claudeKeys: Binding[] = [
-	{ key: '⏎', run: onThread(openThread), help: { section: 'Board', what: 'open (or resume) its claude' } },
-	{
-		key: 'w',
-		run: onThread(wake),
-		help: { section: 'Board', keys: 'w / W', what: 'wake it ("keep going", or start it on its thread) / every thread closed mid-work' },
-	},
-	{ key: 'W', run: board => wakeStalled(board, board.shown()) },
-	{ key: 's', meta: true, run: onThread(openShell), help: { section: 'Reviewing', keys: 'M-s', what: 'a shell on its worktree in a new terminal tab' } },
-];
 
 /**
  * Once a thread whose plan was approved in a large conversation (Thread's freshStart) has its checkpoints

@@ -1,7 +1,6 @@
 import type { BoardCore } from '../core/core.js';
 import { errorMessage } from '../errors.js';
 import type { Column, Thread } from '../state.js';
-import type { DetailTab } from './details.js';
 import { jobProblem } from './jobs.js';
 
 /** How a move went, for the message line or an `oo thread` response. */
@@ -22,8 +21,6 @@ export type BoardUi = {
 	shownColumns: () => readonly Column[];
 	/** Put the cursor where a thread just added to the bottom of `column` lands. */
 	showAtEnd: (column: Column) => void;
-	/** Open the thread's details (e, t, z) on `tab`. */
-	openDetails: (thread: Thread, tab: DetailTab) => void;
 };
 
 /** What the board's actions need from the core (see BoardCore, which documents each). */
@@ -44,6 +41,7 @@ const BOARD_DATA = [
 	'setMerge',
 	'pendingLocal',
 	'jobs',
+	'ports',
 	'startJob',
 ] as const satisfies readonly (keyof BoardCore)[];
 
@@ -83,8 +81,8 @@ export function boardOn(core: BoardData, ui: BoardUi): Board {
  * None act on a thread while it has a job running in the background.
  */
 export const onThread =
-	(run: (board: Board, thread: Thread) => unknown, { hidden = false } = {}) =>
-	(board: Board, thread: Thread | undefined) => {
+	<B extends Pick<Board, 'jobs' | 'setMessage'>>(run: (board: B, thread: Thread) => unknown, { hidden = false } = {}) =>
+	(board: B, thread: Thread | undefined) => {
 		if (!thread) return;
 		const busy = jobProblem(board, thread);
 		if (busy) return board.setMessage(busy);

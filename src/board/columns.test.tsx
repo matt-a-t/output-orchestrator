@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Box, renderToString } from 'ink';
-import { fakeBoard, fixture } from '../testHelpers.js';
+import { fakeClientBoard, fixture } from '../testHelpers.js';
 import { CARD_HEIGHT, FOCUS_MIN, LIST_TOP, MIN_COLUMN_WIDTH, rowLines } from './card.js';
 import { columnAt, columnLayout, Columns, newColumnsLayout } from './columns.js';
 
@@ -52,7 +52,7 @@ test('a click finds its column by the widths', () => {
 
 test("a column that scrolls keeps its header and every shown card's lines, whatever height it gets", () => {
 	const { state } = fixture(Array.from({ length: 10 }, (_, i) => ({ title: `title ${i + 1}`, plan: `plan ${i + 1}` })));
-	const board = fakeBoard(state);
+	const board = fakeClientBoard(state);
 	// Every remainder of the cards' lines over a card and its gap, 29 (4 mod 5) being the one that squeezed.
 	for (let cardArea = 25; cardArea < 25 + rowLines('planned'); cardArea++) {
 		const height = cardArea + LIST_TOP - 1;
@@ -97,7 +97,7 @@ test("a title cut short in another column shows in full in the cursor's", () => 
 		{ title, column: 'planned' },
 		{ title, column: 'active' },
 	]);
-	const board = fakeBoard(state);
+	const board = fakeClientBoard(state);
 	const render = (col: number) =>
 		renderToString(
 			<Box flexDirection="column" height={20}>

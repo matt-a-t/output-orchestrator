@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Key } from 'ink';
-import { commitFormText, formKey, parseCommitForm, type FormState } from './commitForm.js';
+import { commitFormText, parseCommitForm } from './popupForms.js';
+import { formKey, type FormState } from './commitForm.js';
 import { writeCommit } from './review.js';
 import type { Thread } from './state.js';
 import type { ProgressPopup } from './tmux.js';

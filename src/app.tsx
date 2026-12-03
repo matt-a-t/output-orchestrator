@@ -4,8 +4,10 @@ import { resultMessage } from './errors.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
-import { boardOn, type BoardUi } from './board/board.js';
-import type { BoardCore } from './core/core.js';
+import { clientBoard, type ClientUi } from './client/board.js';
+import { connectServer, type ServerConnection } from './server/client.js';
+import { buildId } from './server/protocol.js';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
@@ -15,12 +17,41 @@ import { ImportList, ImportProject } from './board/importPicker.js';
 import { KeysView } from './board/keysView.js';
 import { jobsWarning } from './board/jobs.js';
 import { NewThread } from './board/newThread.js';
-import { RunPicker, runTarget, type RunTarget } from './board/runPicker.js';
+import { RunPicker } from './board/runPicker.js';
+import { runTarget, type RunTarget } from './board/runs.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
-import { applyRequest, byPriority, matchesSearch, priorityOf, withPriority } from './threads.js';
+import { byPriority, matchesSearch, priorityOf } from './threads.js';
 import { closeOoWindows, ooWindows, threadWindowName } from './tmux.js';
+
+/** A question waiting on y: `yes`, and `no` on n if it has one; any other key cancels. */
+type Question = { text: string; yes: () => void; no?: () => void; cancel?: () => void };
+
+const OLD_SERVER = '⚠ The oo server runs another build of oo — oo server restart starts this one';
+
+// This board's build, as it started: a rebuild while it runs is a build it doesn't have.
+const BUILD = buildId();
+
+/** Whether the server runs the same build of oo as this board (see buildId). */
+const sameBuild = (connection: ServerConnection) => !connection.hello || connection.hello.build === BUILD;
+
+/** Connect to the server again once it's back, subscribed; null if `stopped` first. */
+async function reconnect(stopped: () => boolean): Promise<ServerConnection | null> {
+	while (!stopped()) {
+		await sleep(1000);
+		const next = await connectServer();
+		if (!next) continue;
+		try {
+			await next.subscribe();
+		} catch {
+			continue;
+		}
+		if (!stopped()) return next;
+		next.close();
+	}
+	return null;
+}
 
 /** What fills the space between the title and the footer: the columns, or a view in their place. */
 type Screen =
@@ -36,10 +67,12 @@ type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: 
 
 const BOARD: Screen = { kind: 'board' };
 
-export function App({ core }: { core: BoardCore }) {
+export function App({ connection: first }: { connection: ServerConnection }) {
+	// The server's connection: replaced by a new one when the server comes back after stopping (oo server restart).
+	const [connection, setConnection] = useState(first);
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state, unreviewed, merge, jobs } = useCore(core);
+	const { state, unreviewed, merge, jobs } = useCore(connection);
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -75,11 +108,19 @@ export function App({ core }: { core: BoardCore }) {
 	// The thread B is picking a blocker for, while the cursor moves to the one it waits on.
 	const [picking, setPicking] = useState<string | null>(null);
 	// An action waiting on y, and maybe another on n (any other key cancels); its question is shown as the message.
-	const [confirm, setConfirm] = useState<{ yes: () => void; no?: () => void } | null>(null);
-	const ask = (question: string, yes: () => void, no?: () => void) => {
-		setConfirm({ yes, no });
+	const [confirm, setConfirm] = useState<Question | null>(null);
+	// The question up, and those asked while it was (a command's comes from the server, maybe late), to ask after it.
+	const questions = useRef<Question[]>([]);
+	// J/K and ! act on the board as the last reply left it, so a press while one is on its way is dropped.
+	const reordering = useRef(false);
+	const showQuestion = (question: Question | undefined) => {
+		setConfirm(question ?? null);
 		// A question with an n answer says what y and n do itself.
-		setMessage(no ? question : `${question} y to confirm`);
+		if (question) setMessage(question.no ? question.text : `${question.text} y to confirm`);
+	};
+	const ask = (text: string, yes: () => void, no?: () => void, cancel?: () => void) => {
+		questions.current.push({ text, yes, no, cancel });
+		if (questions.current.length === 1) showQuestion(questions.current[0]);
 	};
 
 	const visible = (t: Thread, f = filter, q = search.query, columns = shownColumns) =>
@@ -93,90 +134,110 @@ export function App({ core }: { core: BoardCore }) {
 	const reorder = (thread: Thread, delta: number) => {
 		const neighbour = colThreads[row + delta];
 		if (!neighbour) return;
-		// The column keeps priorities together, so J/K only moves a thread among its own.
-		if (priorityOf(neighbour) !== priorityOf(thread)) {
-			return setMessage(`⚠ #${thread.id} is at the ${delta < 0 ? 'top' : 'bottom'} of its ${priorityOf(thread)} priority threads — ! changes its priority`);
-		}
-		core.setState(s => {
-			const threads = [...s.threads];
-			const a = threads.findIndex(t => t.id === thread.id);
-			const b = threads.findIndex(t => t.id === neighbour.id);
-			[threads[a], threads[b]] = [threads[b]!, threads[a]!];
-			return { ...s, threads };
-		});
-		setCursor({ col: cursor.col, row: row + delta });
+		if (reordering.current) return;
+		reordering.current = true;
+		void board
+			.command({ op: 'swap', thread: thread.id, neighbour: neighbour.id, delta: delta < 0 ? -1 : 1 })
+			.then(reply => {
+				if (reply.ok && !reply.message) setCursor({ col: cursor.col, row: row + delta });
+			})
+			.finally(() => (reordering.current = false));
 	};
 
 	/** !: the next priority (normal, high, low), keeping the cursor on the thread as it moves up or down the column. */
 	const cyclePriority = (thread: Thread) => {
+		if (reordering.current) return;
+		reordering.current = true;
 		const priority = PRIORITIES[(PRIORITIES.indexOf(priorityOf(thread)) + 2) % PRIORITIES.length]!;
-		core.updateThread(thread.id, withPriority(priority));
-		const column = byPriority(colThreads.map(t => (t.id === thread.id ? { ...t, ...withPriority(priority) } : t)));
-		setCursor({ col: cursor.col, row: column.findIndex(t => t.id === thread.id) });
-		setMessage(`#${thread.id} is ${priority} priority`);
+		void board
+			.request({ op: 'priority', thread: thread.id, priority })
+			.then(reply => {
+				if (!reply.ok) return setMessage(resultMessage(reply));
+				const column = byPriority(board.state().threads.filter(t => t.column === thread.column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)));
+				setCursor({ col: cursor.col, row: Math.max(0, column.findIndex(t => t.id === thread.id)) });
+				setMessage(`#${thread.id} is ${priority} priority`);
+			})
+			.finally(() => (reordering.current = false));
 	};
 
-	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
+	/** Stop the oo server, which closes its window, then quit. */
+	const stopServerAndQuit = async () => {
+		await connection.request({ op: 'shutdown' }, { timeoutMs: 10_000 });
+		exit();
+	};
+
+	/**
+	 * Q: quit, stopping the oo server, and close every thread and hook window and stop every run (r), warning about
+	 * claudes still working in them and what the server is still doing.
+	 */
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
-		const runs = core.runs().size;
-		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
-		const working = core.state().threads
-			.filter(t => core.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
+		const runs = board.runs().size;
+		if (windows.length === 0 && runs === 0) return ask(`Stop the oo server and quit?${jobsWarning(board.jobs())}`, () => void run(stopServerAndQuit, 'stopping the server'));
+		const working = board.state().threads
+			.filter(t => board.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
-		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(core.jobs());
+		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(board.jobs());
 		const count = [
 			windows.length ? `${windows.length} window${windows.length === 1 ? '' : 's'}` : '',
 			runs ? `${runs} run${runs === 1 ? '' : 's'}` : '',
 		]
 			.filter(Boolean)
 			.join(' and ');
-		ask(`Close ${count} and quit?${warning}`, () =>
+		ask(`Close ${count}, stop the oo server and quit?${warning}`, () =>
 			void run(async () => {
 				await closeOoWindows();
 				await killRunSessions();
-				exit();
+				await stopServerAndQuit();
 			}, 'closing windows'),
 		);
 	};
 
 	// What the board's actions show, here: built afresh each render, but reading the latest of everything through refs.
-	const ui: BoardUi = {
+	const ui: ClientUi = {
 		setMessage,
 		setBusy,
 		ask,
-		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
+		shown: () => connection.snapshot().state.threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
 		openDetails: (thread, tab) => setScreen({ kind: 'details', threadId: thread.id, tab }),
 		showAtEnd: column =>
 			setCursor({
 				col: shownColumnsRef.current.indexOf(column),
-				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
+				row: connection.snapshot().state.threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
-	const board = boardOn(core, ui);
+	const board = clientBoard(connection, ui);
 	const { run } = board;
-	// The core's messages land on the message line, and its questions and busy line show here too.
-	const uiRef = useRef(ui);
-	uiRef.current = ui;
+	// What the server says lands on the message line. When it stops, the board waits for it to come back.
 	useEffect(() => {
-		const unsay = core.onSay(setMessage);
-		const detach = core.attach(() => uiRef.current);
+		let gone = false;
+		if (!sameBuild(connection)) setMessage(OLD_SERVER);
+		const unsay = connection.onSay(setMessage);
+		const unclose = connection.onClose(() => {
+			setMessage('✗ The oo server stopped — waiting for it to come back (oo server restart starts it)');
+			void reconnect(() => gone).then(next => {
+				if (!next) return;
+				setConnection(next);
+				setMessage(sameBuild(next) ? 'Back in touch with the oo server' : OLD_SERVER);
+			});
+		});
 		return () => {
-			detach();
+			gone = true;
+			unclose();
 			unsay();
 		};
-	}, []);
+	}, [connection]);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
-		const project = core.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
+		const project = board.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
 		setOverlay({ kind: 'newThread', project });
 	};
 
 	/** Import from the filtered project, asking which one when there's no filter (and more than one). */
 	const startImport = () => {
-		const filtered = filter ? core.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
+		const filtered = filter ? board.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
 		if (filtered) return openPicker(filtered);
 		setScreen({ kind: 'importProject' });
 	};
@@ -217,8 +278,7 @@ export function App({ core }: { core: BoardCore }) {
 				? ({ op: 'unblock', thread: thread.id } as const)
 				: ({ op: thread.blockedBy?.includes(target.id) ? 'unblock' : 'block', thread: thread.id, blocker: target.id } as const);
 		void run(async () => {
-			const response = await applyRequest(board.store, { ...request, id: '' });
-			setMessage(resultMessage(response));
+			setMessage(resultMessage(await board.request(request)));
 		}, 'blocking');
 	};
 	const pickingThread = picking ? state.threads.find(t => t.id === picking) : undefined;
@@ -232,10 +292,14 @@ export function App({ core }: { core: BoardCore }) {
 			return;
 		}
 		if (confirm) {
-			setConfirm(null);
-			if (input === 'y') return confirm.yes();
-			if (input === 'n' && confirm.no) return confirm.no();
-			return setMessage('Cancelled');
+			questions.current.shift();
+			if (input === 'y') confirm.yes();
+			else if (input === 'n' && confirm.no) confirm.no();
+			else {
+				confirm.cancel?.();
+				setMessage('Cancelled');
+			}
+			return showQuestion(questions.current[0]);
 		}
 		if (picking) {
 			// Only moving, ⏎ and esc while picking.
@@ -248,7 +312,8 @@ export function App({ core }: { core: BoardCore }) {
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
 		if (search.key(input, key)) return;
-		if (input === 'q') return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
+		// The oo server, and with it every thread's claude and the board's background work, runs on.
+		if (input === 'q') return ask('Quit? (the oo server runs on)', exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {
@@ -281,7 +346,7 @@ export function App({ core }: { core: BoardCore }) {
 		}
 		if (input === 'N') return startImport();
 		if (input === 'r') {
-			const project = core.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+			const project = board.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
 			if (!project) return setMessage('⚠ Run whose commands? Highlight a thread, or p to filter to a project');
 			return setOverlay({ kind: 'run', target: runTarget(board, project, selected) });
 		}
@@ -305,7 +370,7 @@ export function App({ core }: { core: BoardCore }) {
 	const renderScreen = () => {
 		switch (shown.kind) {
 			case 'projects':
-				return <ProjectsView state={state} setState={core.setState} onClose={toBoard} />;
+				return <ProjectsView board={board} state={state} onClose={toBoard} />;
 			case 'details':
 				return (
 					<Details

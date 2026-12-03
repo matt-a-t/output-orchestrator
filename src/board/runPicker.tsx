@@ -2,26 +2,11 @@
 
 import { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { openRun, restartCommand, runSessionName, startCommand, stopCommand, type RunStatus } from '../commands.js';
-import { containerName, containerProject, ensureContainer } from '../container.js';
+import { runSessionName, type RunStatus } from '../commands.js';
 import { loop } from '../input.js';
-import type { Project, ProjectCommand, Thread } from '../state.js';
-import { inCheckout, threadDir } from '../threads.js';
-import type { Board } from './board.js';
-
-/** Who a run is for: the thread whose worktree it runs in, or none for the project's own checkout. */
-export type RunTarget = { project: Project; thread?: Thread };
-
-/**
- * The highlighted thread's runs, if it has somewhere to run them (not before its worktree is made,
- * or while it's in IDEAS or archived); otherwise the project checkout's.
- */
-export function runTarget(board: Board, project: Project, thread: Thread | undefined): RunTarget {
-	return thread && thread.project === project.name && threadDir(board.state(), thread) ? { project, thread } : { project };
-}
-
-const where = ({ project, thread }: RunTarget) =>
-	thread ? `#${thread.id}${inCheckout(project, thread) ? ' (in Local, the project checkout)' : thread.local ? ' (in Local, on its forwarded ports)' : ''}` : `${project.name}'s checkout`;
+import type { ProjectCommand } from '../state.js';
+import type { ClientBoard } from '../client/board.js';
+import { where, type RunTarget } from './runs.js';
 
 /** How a run is going, for the list. */
 function statusText(status: RunStatus | undefined): [string, string | undefined] {
@@ -31,42 +16,8 @@ function statusText(status: RunStatus | undefined): [string, string | undefined]
 	return [`${status.exit === 0 ? '✓' : '✗'} exited ${status.exit}${windows}`, status.exit === 0 ? 'gray' : 'red'];
 }
 
-/**
- * Run `cmd` for the target: start it, run it again if it's finished, or (`restart`) start it over if
- * it's going. A window opens on it unless one's already on it; a running one opens another, since
- * ⏎ on it is asking to see it.
- */
-async function runCommand(board: Board, target: RunTarget, cmd: ProjectCommand, restart: boolean) {
-	const { project, thread } = target;
-	const session = runSessionName(project, thread, cmd);
-	const cwd = (thread && threadDir(board.state(), thread)) || project.path;
-	const status = board.runs().get(session);
-	const title = `${thread ? `#${thread.id} ` : ''}${cmd.name}`;
-	// A thread's runs go in its container, if its project has them; the project checkout's stay on the host.
-	const withContainer = containerProject(project);
-	let container: string | undefined;
-	if (thread && withContainer && (!status || restart || !status.running)) {
-		await ensureContainer(withContainer, thread, cwd);
-		container = containerName(thread);
-	}
-	let did: string;
-	if (!status) {
-		await startCommand(session, project, thread, cmd, cwd, container);
-		did = `Started ${cmd.name} for ${where(target)}`;
-	} else if (restart || !status.running) {
-		await restartCommand(session, project, thread, cmd, cwd, container);
-		did = `${status.running ? 'Restarted' : 'Ran'} ${cmd.name} again for ${where(target)}`;
-	} else {
-		did = `${cmd.name} is running for ${where(target)}`;
-	}
-	const showing = status && status.attached > 0 && (restart || !status.running);
-	const opened = showing ? 'in its open window' : await openRun(session, title);
-	await board.refreshWindows();
-	board.setMessage(opened.startsWith('✗') ? `${did}; ${opened}` : `${did} — ${opened}`);
-}
-
 type Props = {
-	board: Board;
+	board: ClientBoard;
 	target: RunTarget;
 	// Whether it takes keys (not while the board is busy).
 	active: boolean;
@@ -91,15 +42,11 @@ export function RunPicker({ board, target, active, onClose }: Props) {
 			if (!cmd) return;
 			if (key.return || /^[1-9]$/.test(input) || input === 'R') {
 				onClose();
-				return void board.run(() => runCommand(board, target, cmd, input === 'R'), `running ${cmd.name}`);
+				return void board.command({ op: 'run', project: project.name, thread: thread?.id, command: cmd.name, action: input === 'R' ? 'restart' : 'run' });
 			}
 			if (input === 'X') {
 				if (!statusOf(cmd)) return board.setMessage(`${cmd.name} isn't running for ${where(target)}`);
-				return void board.run(async () => {
-					await stopCommand(runSessionName(project, thread, cmd));
-					await board.refreshWindows();
-					board.setMessage(`Stopped ${cmd.name} for ${where(target)}`);
-				}, `stopping ${cmd.name}`);
+				return void board.command({ op: 'run', project: project.name, thread: thread?.id, command: cmd.name, action: 'stop' });
 			}
 		},
 		{ isActive: active },

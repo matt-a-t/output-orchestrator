@@ -3,31 +3,7 @@ import { useState } from 'react';
 import { Box, render, Text, useApp, useInput, type Key } from 'ink';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from './fieldText.js';
 import { fieldKey, fieldStep, isBack, isSubmit, nextField, type Edit } from './input.js';
-import { OO_COMMAND } from './status.js';
-
-/**
- * The form as an editor command for progressPopup, which runs it as `$editor "$dir/edit.md"`: joined
- * unquoted since bash only word-splits it, which holds as long as oo's own path has no spaces.
- */
-export const COMMIT_FORM = [...OO_COMMAND, 'commit-form'].join(' ');
-
-/** What the form edits: the commit message and comments for claude. An empty message means cancelled. */
-export type CommitForm = { message: string; notes: string };
-
-/** What the form is opened on: the drafted message and a note shown under it. */
-export function commitFormText(message: string, note?: string): string {
-	return JSON.stringify({ message, note });
-}
-
-/** Read back the form once submitted; null if it was cancelled or the message left empty. */
-export function parseCommitForm(text: string): CommitForm | null {
-	try {
-		const { message, notes } = JSON.parse(text) as Partial<CommitForm>;
-		return message?.trim() ? { message: message.trim(), notes: notes?.trim() ?? '' } : null;
-	} catch {
-		return null;
-	}
-}
+import type { CommitForm } from './popupForms.js';
 
 /** `edit` is the focused field's (see fieldKey). */
 export type FormState = { values: [string, string]; field: 0 | 1; edit: Edit };

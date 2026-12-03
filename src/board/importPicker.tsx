@@ -3,13 +3,12 @@
 import { useState } from 'react';
 import { Text } from 'ink';
 import type { Project, Thread } from '../state.js';
-import { addThread } from '../threads.js';
 import { recentlyActive, timeAgo, type OutsideThread } from '../transcripts.js';
-import type { Board } from './board.js';
+import type { ClientBoard } from '../client/board.js';
 import { ScrollList } from './scrollList.js';
 
 type ProjectProps = {
-	board: Board;
+	board: ClientBoard;
 	// Whether it takes keys (not while the board is busy).
 	active: boolean;
 	onPick: (project: Project) => void;
@@ -54,7 +53,7 @@ export function ImportProject({ board, active, onPick, onClose }: ProjectProps) 
 }
 
 type ListProps = {
-	board: Board;
+	board: ClientBoard;
 	project: string;
 	threads: OutsideThread[];
 	active: boolean;
@@ -70,29 +69,15 @@ export function ImportList({ board, project, threads, active, onClose, onShow }:
 	const [row, setRow] = useState(0);
 	const linkedThread = (outside: OutsideThread) => board.state().threads.find(t => t.sessionId === outside.id);
 
-	const importThread = (outside: OutsideThread) => {
+	const pick = (outside: OutsideThread) => {
 		onClose();
 		const linked = linkedThread(outside);
 		if (linked) {
 			if (!onShow(linked)) board.setMessage(`That thread is already imported as archived #${linked.id}`);
 			return;
 		}
-		const { thread } = addThread(board.state(), {
-			title: outside.title,
-			plan: outside.title === outside.firstPrompt ? '' : outside.firstPrompt,
-			project,
-			sessionId: outside.id,
-			transcriptPath: outside.transcriptPath,
-			cwd: outside.cwd,
-			origin: 'import',
-		});
-		board.setState(s => ({ ...s, threads: [...s.threads, thread] }));
-		board.showAtEnd('planned');
-		board.setMessage(
-			recentlyActive(outside.transcriptPath)
-				? `⚠ Imported #${thread.id}, but it looks active elsewhere — close it there before ⏎`
-				: `Imported #${thread.id} — ⏎ resumes it`,
-		);
+		const { id, transcriptPath, cwd, title, firstPrompt } = outside;
+		void board.command({ op: 'import', project, outside: { id, transcriptPath, cwd, title, firstPrompt } });
 	};
 
 	return (
@@ -109,7 +94,7 @@ export function ImportList({ board, project, threads, active, onClose, onShow }:
 			row={row}
 			setRow={setRow}
 			active={active}
-			onActivate={importThread}
+			onActivate={pick}
 			onInput={(input, key) => {
 				if (input === 'q' || input === 'N' || key.escape) onClose();
 			}}

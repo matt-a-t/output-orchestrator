@@ -4,41 +4,7 @@ import { Box, render, Text, useApp, useInput, type Key } from 'ink';
 import { EDITING_HELP, FIELD_HELP, FieldText } from './fieldText.js';
 import { choiceStep, fieldKey, fieldStep, isBack, isSubmit, loop, nextField, type Edit } from './input.js';
 import type { Answers, Grade, Quiz } from './quiz.js';
-import { OO_COMMAND } from './status.js';
-
-/** The form as an editor command for progressPopup (see COMMIT_FORM for why it's joined unquoted). */
-export const QUIZ_FORM = [...OO_COMMAND, 'quiz-form'].join(' ');
-
-/**
- * What the form is opened on: the quiz to answer, or how it went, before the PR opens (results, which asks
- * whether to go on). The board's details screen shows it again afterwards (QuizReview).
- */
-export type QuizFormInput = { mode: 'answer'; title: string; quiz: Quiz } | { mode: 'results'; title: string; quiz: Quiz; answers: Answers; grades: Grade[] };
-
-/** What the answer form gives back: the answers, skipped, or null if it was cancelled. */
-export type AnswerReply = { answers: Answers } | 'skipped' | null;
-
-export function parseAnswerReply(text: string, quiz: Quiz): AnswerReply {
-	try {
-		const json = JSON.parse(text) as { answers?: unknown; skipped?: unknown };
-		if (json.skipped === true) return 'skipped';
-		const answers = json.answers;
-		if (!Array.isArray(answers) || answers.length !== quiz.length) return null;
-		const ok = quiz.every((q, i) => (q.kind === 'text' ? typeof answers[i] === 'string' : answers[i] === null || (Number.isInteger(answers[i]) && answers[i] >= 0 && answers[i] < q.choices.length)));
-		return ok ? { answers: answers as Answers } : null;
-	} catch {
-		return null;
-	}
-}
-
-/** Whether the results form said to go on to the PR (open it anyway, if any answer was wrong); false if cancelled. */
-export function parseResultsReply(text: string): boolean {
-	try {
-		return (JSON.parse(text) as { open?: unknown }).open === true;
-	} catch {
-		return false;
-	}
-}
+import { score, type QuizFormInput } from './popupForms.js';
 
 /** The answer form: a pick (or none) per choice question, the written answer, the focused field and its `edit`. */
 export type AnswerState = { picks: (number | null)[]; written: string; field: number; edit: Edit };
@@ -83,8 +49,6 @@ export function resultsKey(passed: boolean, input: string, key: Key): boolean | 
 	if (passed) return key.return || input === 'a' ? true : undefined;
 	return input === 'y' ? true : input === 'n' ? false : undefined;
 }
-
-export const score = (grades: Grade[]) => `${grades.filter(g => g.correct).length}/${grades.length}`;
 
 function Header({ title }: { title: string }) {
 	return (

@@ -37,10 +37,12 @@ async function localRequest(board: Board, { id, thread: threadId, local }: Extra
 }
 
 /** Like moving to PR on the board, except the description is given (or claude's draft, unedited) and there's no popup. */
-async function prRequest(board: Board, { id, thread: threadId, title, body }: Extract<Request, { op: 'pr' }>): Promise<Response> {
+async function prRequest(board: Board, { id, thread: threadId, title, body, quiz, asWritten }: Extract<Request, { op: 'pr' }>): Promise<Response> {
 	const state = board.state();
 	const thread = state.threads.find(t => t.id === threadId);
 	if (!thread) return { id, ok: false, message: `No thread #${threadId}` };
+	// Kept whether or not the PR opens, so z can show how it went.
+	if (quiz) board.updateThread(thread.id, { quiz });
 	const answer = (outcome: Outcome): Response => ({ id, ...outcome, thread: thread.id });
 	const problem = moveProblem(state, thread, 'pr');
 	if (problem) return answer({ ok: false, message: problem });
@@ -49,6 +51,8 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 			await openPr(board, thread, {
 				status: text => board.setBusy(text),
 				describe: async (cwd, thread, base) => {
+					// The board's own PR form gave the ticket's prefix and link to edit already.
+					if (asWritten && body !== undefined) return { title: title ?? thread.title, body };
 					const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
 					const draft =
 						body !== undefined
@@ -66,32 +70,38 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 	}
 }
 
-/** Apply `oo thread …` requests (see requests.ts), one at a time, until the returned function is called. */
-export function startRequests(core: BoardCore): () => void {
-	const { board } = core;
-	const reader = new RequestReader(core.dir);
+/**
+ * How the core applies `oo thread …` requests, from the socket or requests.jsonl: one at a time, in the order
+ * they came, each saying how it went on the clients' message line.
+ */
+export function requestQueue(core: Pick<BoardCore, 'board'>): (request: Request) => Promise<Response> {
 	let queue = Promise.resolve();
+	return request => {
+		const handled = queue.then(async () => {
+			const { board } = core;
+			const answer =
+				request.op === 'local'
+					? localRequest(board, request)
+					: request.op === 'pr'
+						? prRequest(board, request)
+						: request.op === 'send'
+							? messageRequest(board, request)
+							: applyRequest(board.store, request);
+			const response = await answer.catch((err): Response => ({ id: request.id, ok: false, message: errorMessage(err) }));
+			board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
+			await board.refreshWindows().catch(() => {});
+			return response;
+		});
+		queue = handled.then(() => {});
+		return handled;
+	};
+}
+
+/** Apply the requests `oo thread` appends to requests.jsonl (see requests.ts), until the returned function is called. */
+export function startRequests(core: BoardCore): () => void {
+	const reader = new RequestReader(core.dir);
 	const poll = () => {
-		for (const request of reader.read()) {
-			queue = queue.then(async () => {
-				const handled =
-					request.op === 'local'
-						? localRequest(board, request)
-						: request.op === 'pr'
-							? prRequest(board, request)
-							: request.op === 'send'
-								? messageRequest(board, request)
-								: applyRequest(board.store, request);
-				const response = await handled.catch(err => ({
-					id: request.id,
-					ok: false,
-					message: errorMessage(err),
-				}));
-				respond(response, core.dir);
-				board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
-				await board.refreshWindows();
-			});
-		}
+		for (const request of reader.read()) void core.request(request).then(response => respond(response, core.dir));
 	};
 	poll();
 	// A timer, not watchFile: watchFile takes its first stat later, so a request written in between was never seen.

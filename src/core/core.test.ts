@@ -169,21 +169,14 @@ test("the core's jobs are in its snapshot, and what goes wrong in one is said to
 	assert.equal(said.at(-1), '✗ #1: boom');
 });
 
-test("the core's loops ask the attached board, and with none decline, saying so", () => {
+test("the core's loops decline their questions, saying so, and their messages go to every client", () => {
 	const c = core();
 	const said: string[] = [];
 	c.onSay(message => said.push(message));
 	let done = false;
 	c.board.ask('Do it?', () => (done = true));
 	assert.equal(done, false);
-	assert.match(said.at(-1)!, /Do it\? — no board open/);
-	const asked: string[] = [];
-	const detach = c.attach(() => ({ ...c.ui, ask: (question, yes) => (asked.push(question), yes()) }));
-	c.board.ask('Do it?', () => (done = true));
-	assert.deepEqual(asked, ['Do it?']);
-	assert.equal(done, true);
-	detach();
-	// Messages go to every client, attached or not.
+	assert.match(said.at(-1)!, /Do it\? — nobody to answer that/);
 	c.board.setMessage('hello');
 	assert.equal(said.at(-1), 'hello');
 });
