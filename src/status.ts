@@ -96,8 +96,10 @@ ${THREAD_USAGE}
 
 - **Planned means planning only.** If \`oo thread show\` says your thread is in PLANNED, don't change code,
   create files or commit: its claude starts in plan mode. Work out what to build (read the code, ask questions)
-  and save it with \`oo thread plan --plan-file - <<'EOF'\`. When the user approves your plan as you leave plan
-  mode, the board saves it as the thread's plan and moves the thread to Active, and the work can start.
+  and save it with \`oo thread plan --plan-file - <<'EOF'\`. Finish planning by calling ExitPlanMode with the plan,
+  not with a summary in chat: when the user approves it there, the board saves it as the thread's plan and moves
+  the thread to Active, and the work can start. If the user tells you to go ahead while you're still in plan mode,
+  call ExitPlanMode first: edits in plan mode ask permission file by file, and the thread stays in Planned.
 - **Work through the thread's checkpoints.** Once the plan is approved, save its checkpoints with
   \`oo thread todo set --file - <<'EOF'\`, one per line: each a step the user can review and commit on its own.
   Mark one \`active\` as you start it and \`review\` when it's ready, then stop for the user to review it;
