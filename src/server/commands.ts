@@ -18,13 +18,14 @@ import { approveWithoutChanges, commitStep, sendComments, stageStep, updateFromM
 import { runCommand, stopRun } from '../board/runs.js';
 import { inWorktree } from '../board/worktree.js';
 import { errorMessage } from '../errors.js';
+import { unknownOp, type DistributiveOmit, type Request, type Response } from '../requests.js';
 import { writeCommit } from '../review.js';
 import type { ProgressPopup } from '../tmux.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
 import type { Asker } from './asker.js';
 import { remotePopup } from './remotePopup.js';
-import type { Progress } from './protocol.js';
+import type { Progress, Reply, ServerRequest } from './protocol.js';
 
 export type Command =
 	// The keys on a thread: ⏎, w, H/L (into PR, opening its PR as openPr does), F, x, o, u.
@@ -58,33 +59,6 @@ export type Command =
 	| { op: 'saveProject'; project: Project; original?: string }
 	| { op: 'removeProject'; name: string };
 
-export const COMMAND_OPS = [
-	'open',
-	'wake',
-	'moveColumn',
-	'finish',
-	'archive',
-	'toggleLocal',
-	'rebase',
-	'wakeStalled',
-	'approve',
-	'comment',
-	'openPr',
-	'merge',
-	'review',
-	'edit',
-	'swap',
-	'newThread',
-	'import',
-	'run',
-	'saveProject',
-	'removeProject',
-] as const;
-// Doesn't compile if an op is missing above: the server would refuse it as unknown.
-const allOps: [Exclude<Command['op'], (typeof COMMAND_OPS)[number]>] extends [never] ? true : never = true;
-void allOps;
-
-export const isCommand = (request: { op: string }): request is Command => (COMMAND_OPS as readonly string[]).includes(request.op);
 
 
 /** What the client has on the board. */
@@ -98,19 +72,20 @@ export type CommandContext = {
 /** Where the client should look once the command is done: the end of a column. */
 export type Show = { column: Column };
 
-export type CommandReply = { ok: boolean; message: string; show?: Show; data?: unknown };
 
 /**
- * Run `command` for a client, telling it how it goes (`progress`) and asking it its questions (`asker`) until the
+ * Run `request` for a client, telling it how it goes (`progress`) and asking it its questions (`asker`) until the
  * reply, and the core's clients after.
  */
-export async function performCommand(
+export async function performOp(
 	core: BoardCore,
-	command: Command,
+	request: ServerRequest,
+	id: string,
 	context: CommandContext,
 	progress: (update: Progress) => void,
 	asker: Pick<Asker, 'ask' | 'edit' | 'wait' | 'onSignal' | 'shows'>,
-): Promise<CommandReply> {
+): Promise<Reply> {
+	if (!isKnownServerOp(request.op)) return { id, ok: false, message: unknownOp(request.op) };
 	let done = false;
 	let message = '';
 	let show: Show | undefined;
@@ -158,9 +133,13 @@ export async function performCommand(
 		startJob: (thread, job, fn) => track(core.startJob(thread, job, fn)) as Promise<void>,
 	};
 	let data: unknown;
+	let response: Response | undefined;
 	try {
 		const asking: Asking = { popup: title => remotePopup(asker, title), shows: asker.shows, ask: question => asker.ask(question, false) };
-		data = await track(perform(board, command, asking));
+		const op = OPS[request.op] as OpEntry<ServerRequest>;
+		// oo thread's, in turn with the others (requests.jsonl's too), saying how it went to every client.
+		if ('queued' in op) response = await core.request({ ...(request as DistributiveOmit<Request, 'id'>), id } as Request, board);
+		else data = await track(op.run(board, request, asking));
 		// What the action started in the background (its board.run, an answered question's action) is part of it.
 		while (pending.size) await Promise.allSettled([...pending]);
 	} catch (err) {
@@ -169,7 +148,8 @@ export async function performCommand(
 		done = true;
 		progress({ busy: null });
 	}
-	return { ok: !message.startsWith('✗'), message, ...(show && { show }), ...(data !== undefined && { data }) };
+	const reply = response ?? { id, ok: !message.startsWith('✗'), message };
+	return { ...reply, ...(show && { show }), ...(data !== undefined && { data }) };
 }
 
 /** The thread with `id`, or a message saying there's none. */
@@ -199,65 +179,93 @@ type Asking = { popup: (title: string) => ProgressPopup; shows: boolean; ask: (q
 const openPrWith = (board: Board, thread: Thread, { popup, shows, ask }: Asking, skipQuiz?: boolean) =>
 	board.run(() => openPrFromBoard(board, thread, { popup: popup(' pull request '), shows, ask }, { skipQuiz }), 'opening PR');
 
-async function perform(board: Board, command: Command, asking: Asking): Promise<unknown> {
-	switch (command.op) {
-		case 'open':
-			return onKey(board, command.thread, openThread);
-		case 'wake':
-			return onKey(board, command.thread, wake);
-		case 'moveColumn':
-			return onKey(
+/** An op that runs on the board made for its request; `queued`: one of `oo thread`'s, which the core's request queue applies in turn. */
+type OpEntry<R> = { run: (board: Board, request: R, asking: Asking) => unknown } | { queued: true };
+
+const QUEUED = { queued: true } as const;
+
+/**
+ * Every op a client can send (see ServerRequest): `oo thread`'s requests, which go through the core's queue as
+ * requests.jsonl's do, the board's commands, and shutdown. All of them run on a board made for the request, so
+ * each gets its client's progress and questions.
+ */
+export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, { op: K }>> } = {
+	// oo thread's (requests.ts).
+	add: QUEUED,
+	move: QUEUED,
+	local: QUEUED,
+	pr: QUEUED,
+	plan: QUEUED,
+	ticket: QUEUED,
+	priority: QUEUED,
+	draft: QUEUED,
+	todos: QUEUED,
+	todo: QUEUED,
+	send: QUEUED,
+	delivered: QUEUED,
+	block: QUEUED,
+	unblock: QUEUED,
+	// The board's keys and screens.
+	open: { run: (board, { thread }) => onKey(board, thread, openThread) },
+	wake: { run: (board, { thread }) => onKey(board, thread, wake) },
+	moveColumn: {
+		run: (board, { thread: id, delta }, asking) =>
+			onKey(
 				board,
-				command.thread,
+				id,
 				(board, thread) => {
 					const index = (COLUMNS as readonly Column[]).indexOf(thread.column);
 					// Into PR opens its PR (moveThread refuses it).
-					if (index !== -1 && COLUMNS[index + command.delta] === 'pr') return openPrWith(board, thread, asking);
-					return moveColumn(board, thread, command.delta);
+					if (index !== -1 && COLUMNS[index + delta] === 'pr') return openPrWith(board, thread, asking);
+					return moveColumn(board, thread, delta);
 				},
 				{ hidden: true },
-			);
-		case 'openPr':
-			return onKey(board, command.thread, (board, thread) => openPrWith(board, thread, asking, command.skipQuiz));
-		case 'finish':
-			return onKey(board, command.thread, finishThread);
-		case 'archive':
-			return onKey(board, command.thread, archiveThread, { hidden: true });
-		case 'toggleLocal':
-			return onKey(board, command.thread, toggleLocal);
-		case 'rebase':
-			return onKey(board, command.thread, updateFromMain);
-		case 'wakeStalled':
-			return wakeStalled(board, board.shown());
-		case 'approve':
-			return inThreadWorktree(board, command.thread, (cwd, thread) =>
-				command.withoutChanges ? approveWithoutChanges(board, cwd, thread) : approveStep(board, cwd, thread, asking.popup(' commit ')),
-			);
-		case 'comment': {
-			const thread = threadOf(board, command.thread);
-			return thread && onThread(() => sendComments(board, thread, command.text))(board, thread);
-		}
-		case 'merge':
-			return inThreadWorktree(board, command.thread, (cwd, thread) => (thread.pr ? mergeThreadPr(board, cwd, thread.pr.number, thread) : noPr(board, thread)));
-		case 'review':
-			return inThreadWorktree(board, command.thread, (cwd, thread) => (thread.pr ? reviewPr(board, cwd, thread.pr.number, command.review) : noPr(board, thread)));
-		case 'edit':
-			return board.run(async () => {
-				const { message } = await saveThreadFields(board, command.thread, command.changes);
+			),
+	},
+	openPr: { run: (board, { thread, skipQuiz }, asking) => onKey(board, thread, (board, thread) => openPrWith(board, thread, asking, skipQuiz)) },
+	finish: { run: (board, { thread }) => onKey(board, thread, finishThread) },
+	archive: { run: (board, { thread }) => onKey(board, thread, archiveThread, { hidden: true }) },
+	toggleLocal: { run: (board, { thread }) => onKey(board, thread, toggleLocal) },
+	rebase: { run: (board, { thread }) => onKey(board, thread, updateFromMain) },
+	wakeStalled: { run: board => wakeStalled(board, board.shown()) },
+	approve: {
+		run: (board, { thread: id, withoutChanges }, asking) =>
+			inThreadWorktree(board, id, (cwd, thread) => (withoutChanges ? approveWithoutChanges(board, cwd, thread) : approveStep(board, cwd, thread, asking.popup(' commit ')))),
+	},
+	comment: {
+		run: (board, { thread: id, text }) => {
+			const thread = threadOf(board, id);
+			return thread && onThread(() => sendComments(board, thread, text))(board, thread);
+		},
+	},
+	merge: {
+		run: (board, { thread: id }) => inThreadWorktree(board, id, (cwd, thread) => (thread.pr ? mergeThreadPr(board, cwd, thread.pr.number, thread) : noPr(board, thread))),
+	},
+	review: {
+		run: (board, { thread: id, review }) => inThreadWorktree(board, id, (cwd, thread) => (thread.pr ? reviewPr(board, cwd, thread.pr.number, review) : noPr(board, thread))),
+	},
+	edit: {
+		run: (board, { thread, changes }) =>
+			board.run(async () => {
+				const { message } = await saveThreadFields(board, thread, changes);
 				board.setMessage(message);
-			}, 'saving');
-		case 'swap': {
+			}, 'saving'),
+	},
+	swap: {
+		run: (board, command) => {
 			const thread = threadOf(board, command.thread);
 			const neighbour = threadOf(board, command.neighbour);
 			return thread && neighbour && swapThreads(board, thread, neighbour, command.delta);
-		}
-		case 'newThread':
-			if (!board.project(command.form.project)) return board.setMessage(`✗ No project ${command.form.project}`);
-			return submitNewThread(board, command.form);
-		case 'import':
-			if (!board.project(command.project)) return board.setMessage(`✗ No project ${command.project}`);
-			return importThread(board, command.project, command.outside);
-		case 'run': {
+		},
+	},
+	newThread: {
+		run: (board, { form }) => (board.project(form.project) ? submitNewThread(board, form) : board.setMessage(`✗ No project ${form.project}`)),
+	},
+	import: {
+		run: (board, { project, outside }) => (board.project(project) ? importThread(board, project, outside) : board.setMessage(`✗ No project ${project}`)),
+	},
+	run: {
+		run: (board, command) => {
 			const project = board.project(command.project);
 			if (!project) return board.setMessage(`✗ No project ${command.project}`);
 			const cmd = project.commands.find(c => c.name === command.command);
@@ -267,21 +275,30 @@ async function perform(board: Board, command: Command, asking: Asking): Promise<
 			const target = { project, thread };
 			if (command.action === 'stop') return board.run(() => stopRun(board, target, cmd), `stopping ${cmd.name}`);
 			return board.run(() => runCommand(board, target, cmd, command.action === 'restart'), `running ${cmd.name}`);
-		}
-		case 'saveProject': {
-			const saved = saveProject(board.state(), command.project, command.original);
+		},
+	},
+	saveProject: {
+		run: (board, { project, original }) => {
+			const saved = saveProject(board.state(), project, original);
 			if ('problem' in saved) return board.setMessage(`✗ ${saved.problem}`);
 			board.setState(saved.state);
-			return board.setMessage(saved.message);
-		}
-		case 'removeProject': {
-			const removed = removeProject(board.state(), command.name);
+			board.setMessage(saved.message);
+		},
+	},
+	removeProject: {
+		run: (board, { name }) => {
+			const removed = removeProject(board.state(), name);
 			if ('problem' in removed) return board.setMessage(`✗ ${removed.problem}`);
 			board.setState(removed.state);
-			return board.setMessage(removed.message);
-		}
-	}
-}
+			board.setMessage(removed.message);
+		},
+	},
+	// Answered like any other; the server stops once the reply has gone (see startServer's onShutdown).
+	shutdown: { run: board => board.setMessage('Stopping the oo server') },
+};
+
+/** Whether the server knows `op` (a client built after it started may send one it doesn't). */
+export const isKnownServerOp = (op: string): op is ServerRequest['op'] => Object.hasOwn(OPS, op);
 
 /**
  * Approve the step: stage everything, have claude draft the message in the client's commit form, then commit

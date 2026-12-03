@@ -97,8 +97,8 @@ export class BoardCore {
 	};
 	/** The board the core's loops act on. */
 	readonly board: Board;
-	/** Apply an `oo thread …` request, after those before it (see requestQueue). */
-	readonly request: (request: Request) => Promise<Response>;
+	/** Apply an `oo thread …` request, after those before it, on `on` (a request's own board) or the core's (see requestQueue). */
+	readonly request: (request: Request, on?: Board) => Promise<Response>;
 
 	/** The board kept in `dir`, with its home project at `home` (DATA_DIR and ~, unless a test gives its own). */
 	constructor(dir = DATA_DIR, { home = homedir() } = {}) {

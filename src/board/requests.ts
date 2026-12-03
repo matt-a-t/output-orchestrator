@@ -58,13 +58,15 @@ async function prRequest(board: Board, { id, thread: threadId, title, body }: Ex
 
 /**
  * How the core applies `oo thread …` requests, from the socket or requests.jsonl: one at a time, in the order
- * they came, each saying how it went on the clients' message line.
+ * they came, each saying how it went on every client's message line. A request from the socket runs on the board
+ * made for it (see performOp), so what it says and asks on the way goes to its client; requests.jsonl's run on the
+ * core's.
  */
-export function requestQueue(core: Pick<BoardCore, 'board'>): (request: Request) => Promise<Response> {
+export function requestQueue(core: Pick<BoardCore, 'board'>): (request: Request, on?: Board) => Promise<Response> {
 	let queue = Promise.resolve();
-	return request => {
+	return (request, on) => {
 		const handled = queue.then(async () => {
-			const { board } = core;
+			const board = on ?? core.board;
 			const answer =
 				request.op === 'local'
 					? localRequest(board, request)
@@ -74,7 +76,7 @@ export function requestQueue(core: Pick<BoardCore, 'board'>): (request: Request)
 							? messageRequest(board, request)
 							: applyRequest(board.store, request);
 			const response = await answer.catch((err): Response => ({ id: request.id, ok: false, message: errorMessage(err) }));
-			board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
+			core.board.setMessage(resultMessage(response).replace(/^([✗⚠] )?/, '$1oo thread: ').replaceAll('\n', ' · '));
 			await board.refreshWindows().catch(() => {});
 			return response;
 		});

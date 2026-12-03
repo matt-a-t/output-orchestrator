@@ -10,7 +10,7 @@ import { connectServer, type ServerConnection } from './client.js';
 import { CLOSED, SKIPPED } from '../tmux.js';
 import { Asker } from './asker.js';
 import { remotePopup } from './remotePopup.js';
-import { performCommand } from './commands.js';
+import { OPS, performOp } from './commands.js';
 import { applyPatch, diffSnapshot, fromWire, socketFile, toWire, type ServerMessage } from './protocol.js';
 import { startServer } from './server.js';
 
@@ -116,6 +116,21 @@ test("requests over the socket change the board and get its answer, and the boar
 	assert.match(unknown.message, /doesn't know `oo thread rename`/);
 });
 
+test("oo thread's requests and the board's commands are one table: queued requests still say how they went to every client", async () => {
+	const { dir, core } = await served();
+	assert.deepEqual(OPS.move, { queued: true });
+	assert.ok('run' in OPS.moveColumn && 'run' in OPS.shutdown);
+	const heard: string[] = [];
+	core.onSay(message => heard.push(message));
+	const connection = await client(dir);
+	const progress: unknown[] = [];
+	const response = await connection.request({ op: 'priority', thread: '1', priority: 'high' }, { onProgress: update => progress.push(update) });
+	assert.equal(response.ok, true, response.message);
+	assert.match(heard.at(-1)!, /^oo thread: /);
+	// Run on the request's own board, which tells it when it's done.
+	assert.deepEqual(progress.at(-1), { busy: null });
+});
+
 test('oo thread reaches a server over its socket, not requests.jsonl', async () => {
 	const { dir, core } = await served();
 	const response = await sendRequest({ op: 'add', project: 'p', title: 'over the socket', plan: '' }, { dir, timeoutMs: 2000 });
@@ -188,12 +203,12 @@ test('a question still open when its client goes is declined, and the command fi
 	const { core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
 	const sent: ServerMessage[] = [];
 	const asker = new Asker('r1', message => sent.push(message), () => ['ask']);
-	const reply = performCommand(core, { op: 'finish', thread: '1' }, {}, () => {}, asker);
+	const reply = performOp(core, { op: 'finish', thread: '1' }, 'r1', {}, () => {}, asker);
 	await new Promise(resolve => setImmediate(resolve));
 	assert.deepEqual(sent.map(m => m.type), ['ask']);
 	// The client went (server.ts closes its requests' askers).
 	asker.close();
-	assert.deepEqual(await reply, { ok: true, message: 'Cancelled' });
+	assert.deepEqual(await reply, { id: 'r1', ok: true, message: 'Cancelled' });
 	assert.equal(core.state().threads[0]!.column, 'polish');
 	// And one asked after is declined at once.
 	assert.equal(await asker.ask('Again?', false), null);

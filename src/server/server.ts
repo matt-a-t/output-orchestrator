@@ -6,9 +6,8 @@ import { connect, createServer, type Socket } from 'node:net';
 import type { BoardCore } from '../core/core.js';
 import { errorMessage } from '../errors.js';
 import { PRIVATE_FILE } from '../state.js';
-import { isKnownOp, unknownOp } from '../requests.js';
 import { Asker } from './asker.js';
-import { isCommand, performCommand, type Command, type CommandContext } from './commands.js';
+import { performOp, type CommandContext } from './commands.js';
 import { buildId, diffSnapshot, onMessages, send, socketFile, toWire, type Capability, type ClientMessage, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
 
 export type BoardServer = {
@@ -147,11 +146,8 @@ async function answer(
 	progress: (update: Progress) => void,
 	asker: Asker,
 ): Promise<Reply> {
-	if (request.op === 'shutdown') return { id, ok: true, message: 'Stopping the oo server' };
 	try {
-		if (isCommand(request)) return { id, ...(await performCommand(core, request, context, progress, asker)) };
-		if (!isKnownOp(request.op)) return { id, ok: false, message: unknownOp(request.op) };
-		return await core.request({ ...(request as Exclude<ServerRequest, Command | { op: 'shutdown' }>), id });
+		return await performOp(core, request, id, context, progress, asker);
 	} catch (err) {
 		return { id, ok: false, message: errorMessage(err) };
 	}

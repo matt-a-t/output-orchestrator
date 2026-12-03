@@ -22,19 +22,19 @@ import type { DistributiveOmit, Request, Response } from '../requests.js';
 import { DATA_DIR, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
 import type { FormKind } from '../tmux.js';
-import type { Command, CommandContext, CommandReply } from './commands.js';
+import type { Command, CommandContext, Show } from './commands.js';
 
 /** Where the server listens. */
 export const socketFile = (dir = DATA_DIR) => join(dir, 'oo.sock');
 
 /**
- * What a client asks: one of `oo thread`'s requests, what a key or screen of the board does (commands.ts), or to
- * stop the server. The id is the message's.
+ * What a client asks: one of `oo thread`'s requests, what a key or screen of the board does, or to stop the server;
+ * each an op of commands.ts's OPS. The id is the message's.
  */
 export type ServerRequest = DistributiveOmit<Request, 'id'> | Command | { op: 'shutdown' };
 
-/** The answer to a request: a Response, with what a command adds (see CommandReply). */
-export type Reply = Response & Partial<Omit<CommandReply, 'ok' | 'message'>>;
+/** The answer to a request: a Response, with where the client should look once it's done, and any data a command gives back. */
+export type Reply = Response & { show?: Show; data?: unknown };
 
 /** What a client can show its user: y/n questions, and forms with waits. One that declares nothing has every question declined. */
 export type Capability = 'ask' | 'edit';
