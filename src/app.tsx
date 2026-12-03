@@ -5,7 +5,9 @@ import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
 import { clientBoard, type ClientUi } from './client/board.js';
-import type { ServerConnection } from './server/client.js';
+import { connectServer, type ServerConnection } from './server/client.js';
+import { buildId } from './server/protocol.js';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
@@ -23,6 +25,28 @@ import { listOutsideThreads, type OutsideThread } from './transcripts.js';
 import { byPriority, matchesSearch, priorityOf } from './threads.js';
 import { closeOoWindows, ooWindows, threadWindowName } from './tmux.js';
 
+const OLD_SERVER = '⚠ The oo server runs another build of oo — oo server restart starts this one';
+
+/** Whether the server runs the same build of oo as this board (see buildId). */
+const sameBuild = (connection: ServerConnection) => !connection.hello || connection.hello.build === buildId();
+
+/** Connect to the server again once it's back, subscribed; null if `stopped` first. */
+async function reconnect(stopped: () => boolean): Promise<ServerConnection | null> {
+	while (!stopped()) {
+		await sleep(1000);
+		const next = await connectServer();
+		if (!next) continue;
+		try {
+			await next.subscribe();
+		} catch {
+			continue;
+		}
+		if (!stopped()) return next;
+		next.close();
+	}
+	return null;
+}
+
 /** What fills the space between the title and the footer: the columns, or a view in their place. */
 type Screen =
 	| { kind: 'board' }
@@ -37,7 +61,9 @@ type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: 
 
 const BOARD: Screen = { kind: 'board' };
 
-export function App({ connection }: { connection: ServerConnection }) {
+export function App({ connection: first }: { connection: ServerConnection }) {
+	// The server's connection: replaced by a new one when the server comes back after stopping (oo server restart).
+	const [connection, setConnection] = useState(first);
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
 	const { state, unreviewed, merge, jobs } = useCore(connection);
@@ -110,11 +136,20 @@ export function App({ connection }: { connection: ServerConnection }) {
 		});
 	};
 
-	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
+	/** Stop the oo server, which closes its window, then quit. */
+	const stopServerAndQuit = async () => {
+		await connection.request({ op: 'shutdown' }, { timeoutMs: 10_000 });
+		exit();
+	};
+
+	/**
+	 * Q: quit, stopping the oo server, and close every thread and hook window and stop every run (r), warning about
+	 * claudes still working in them and what the server is still doing.
+	 */
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
 		const runs = board.runs().size;
-		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(board.jobs())}`, exit);
+		if (windows.length === 0 && runs === 0) return ask(`Stop the oo server and quit?${jobsWarning(board.jobs())}`, () => void run(stopServerAndQuit, 'stopping the server'));
 		const working = board.state().threads
 			.filter(t => board.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
@@ -125,11 +160,11 @@ export function App({ connection }: { connection: ServerConnection }) {
 		]
 			.filter(Boolean)
 			.join(' and ');
-		ask(`Close ${count} and quit?${warning}`, () =>
+		ask(`Close ${count}, stop the oo server and quit?${warning}`, () =>
 			void run(async () => {
 				await closeOoWindows();
 				await killRunSessions();
-				exit();
+				await stopServerAndQuit();
 			}, 'closing windows'),
 		);
 	};
@@ -150,15 +185,25 @@ export function App({ connection }: { connection: ServerConnection }) {
 	};
 	const board = clientBoard(connection, ui);
 	const { run } = board;
-	// What the server says lands on the message line.
+	// What the server says lands on the message line. When it stops, the board waits for it to come back.
 	useEffect(() => {
+		let gone = false;
+		if (!sameBuild(connection)) setMessage(OLD_SERVER);
 		const unsay = connection.onSay(setMessage);
-		const unclose = connection.onClose(() => setMessage('✗ The oo server stopped; the board shows the last it heard'));
+		const unclose = connection.onClose(() => {
+			setMessage('✗ The oo server stopped — waiting for it to come back (oo server restart starts it)');
+			void reconnect(() => gone).then(next => {
+				if (!next) return;
+				setConnection(next);
+				setMessage(sameBuild(next) ? 'Back in touch with the oo server' : OLD_SERVER);
+			});
+		});
 		return () => {
+			gone = true;
 			unclose();
 			unsay();
 		};
-	}, []);
+	}, [connection]);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
@@ -240,7 +285,8 @@ export function App({ connection }: { connection: ServerConnection }) {
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
 		if (search.key(input, key)) return;
-		if (input === 'q') return ask(`Quit?${jobsWarning(board.jobs())}`, exit);
+		// The oo server, and with it every thread's claude and the board's background work, runs on.
+		if (input === 'q') return ask('Quit? (the oo server runs on)', exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {

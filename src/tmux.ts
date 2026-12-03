@@ -7,6 +7,9 @@ import { execa } from 'execa';
 
 export const BOARD_WINDOW = 'oo-board';
 export const BOARD_LABEL = 'board';
+/** The window `oo` starts the oo server in, when none is running. */
+export const SERVER_WINDOW = 'oo-server';
+export const SERVER_LABEL = 'server';
 export const SESSION = 'oo';
 
 export function insideTmux(): boolean {
@@ -56,7 +59,8 @@ export async function labelWindow(name: string, label: string): Promise<void> {
 }
 
 export async function renameCurrentWindow(name: string): Promise<void> {
-	await execa('tmux', ['rename-window', name]);
+	// This process's own window: tmux's current one may be another, e.g. while this one was started in the background.
+	await execa('tmux', ['rename-window', ...(process.env.TMUX_PANE ? ['-t', process.env.TMUX_PANE] : []), name]);
 }
 
 let sessionId: Promise<string> | undefined;
@@ -127,9 +131,9 @@ export function claudeShellRunning(ps: string, pid: number): boolean {
 	return false;
 }
 
-/** Whether a window is one the board opened (a thread's or a project hook's), so not the board's own or the user's. */
+/** Whether a window is one the board opened (a thread's or a project hook's), so not the board's or server's own, or the user's. */
 export function isOoWindow(name: string): boolean {
-	return name.startsWith('oo-') && name !== BOARD_WINDOW;
+	return name.startsWith('oo-') && name !== BOARD_WINDOW && name !== SERVER_WINDOW;
 }
 
 /** The board's thread and hook windows open in this session. */

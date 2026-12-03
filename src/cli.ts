@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 import { basename, resolve } from 'node:path';
 import { execa } from 'execa';
-import { BoardCore } from './core/core.js';
-import { claimBoard } from './requests.js';
 import { removeProject, saveProject } from './board/projects.js';
 import { connectServer } from './server/client.js';
 import type { Command } from './server/commands.js';
-import { SERVER_USAGE, serverCommand } from './server/command.js';
-import { listening, startServer, type BoardServer } from './server/server.js';
-import { socketFile } from './server/protocol.js';
+import { ensureServer, SERVER_USAGE, serverCommand } from './server/command.js';
 import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isRepo, loadState, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
 import { deltaCommand, noStyling } from './delta.js';
-import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from './status.js';
+import { OO_COMMAND } from './status.js';
 import { forThread, shellKey, threadShell } from './container.js';
 import { openShellTab } from './shell.js';
 import { threadDir } from './threads.js';
@@ -184,28 +180,14 @@ if (cmd === 'project') {
 	// Not just `oo`, so the keys don't depend on it being on tmux's PATH.
 	await bindBoardKeys([...OO_COMMAND, 'shell'].map(shellQuote).join(' '));
 	await enableTmuxMouse();
-	// The board is a client of the oo server: the running one, or else one run in this process while it's open.
-	let own: { core: BoardCore; server: BoardServer } | undefined;
-	if (!(await listening(socketFile()))) {
-		writeClaudeSettings();
-		writeOoSkill();
-		claimBoard();
-		const core = new BoardCore();
-		own = { core, server: await startServer(core) };
-	}
+	// The board is a client of the oo server, which runs on when it quits: started now, in its own window, if need be.
+	if (!(await ensureServer())) process.exit(1);
 	const connection = await connectServer();
 	if (!connection) {
 		console.error("oo: couldn't reach the oo server");
 		process.exit(1);
 	}
 	await connection.subscribe();
-	// After the first paint: the first statuses poll reads the whole events file.
-	if (own) setTimeout(() => own.core.start(), 50);
 	await (await import('./boardMain.js')).runBoard(connection);
-	connection.close();
-	if (own) {
-		await own.server.close();
-		// Stops the polls and loops, saving changes made in the last tick before quitting.
-		own.core.stop();
-	}
+	process.exit(0);
 }
