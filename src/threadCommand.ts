@@ -490,6 +490,26 @@ export async function planApproved(input: any, ctx: Context): Promise<string | u
 	return messages.join('\n');
 }
 
+/** What a Planned thread's claude is told when the user writes to it while it's still in plan mode (see promptHook.ts). */
+export const PLAN_MODE_NUDGE =
+	"You're still in plan mode. If this message approves your plan, call ExitPlanMode with it before changing anything: edits in plan mode ask permission file by file, and the board saves the plan and moves the thread to Active only through ExitPlanMode.";
+
+/**
+ * Claude hook for UserPromptSubmit (see promptHook.ts): a thread in Planned whose claude is still in plan mode gets
+ * PLAN_MODE_NUDGE, so a "go ahead" ends planning with ExitPlanMode instead of edits. Undefined otherwise.
+ */
+export function promptSubmitted(input: any, ctx: Context): string | undefined {
+	if (input?.permission_mode !== 'plan') return;
+	const state = loadState(join(ctx.dir, 'state.json'));
+	let thread: string;
+	try {
+		thread = resolveThreadId(state, undefined, ctx.env, typeof input?.cwd === 'string' ? input.cwd : ctx.cwd);
+	} catch {
+		return;
+	}
+	return state.threads.find(t => t.id === thread)?.column === 'planned' ? PLAN_MODE_NUDGE : undefined;
+}
+
 // The checkpoints carry across claude runs, so the work can stop for review at each one.
 const TODOS_PROMPT = `Before starting, save the plan's checkpoints with \`oo thread todo set --file - <<'EOF'\` (one per line, each a step the user can review and commit on its own).
 Start a line with "after merge:" for work that can only happen once the PR has merged: database queries or data fixes against shared or production systems, the deploy itself, verifying it in production, updating docs or filing tickets. List them in the order they have to happen around the deploy; a step that must run before the code goes out comes before the deploy step, or before the merge if merging deploys. The board keeps them back until the PR merges, then moves the thread to Follow-up and wakes you for them.

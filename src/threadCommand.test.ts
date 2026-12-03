@@ -6,7 +6,7 @@ import { execa } from 'execa';
 import { capture, fakeGh, fixture, mockJira } from './testHelpers.js';
 import { claimBoard, releaseBoard, RequestReader, respond, type Request } from './requests.js';
 import { loadState, saveState, type Thread } from './state.js';
-import { approvedPrompt, containerLine, followUpPrompt, planApproved, resolveProject, resolveThreadId, sessionStarted, threadCommand, type Context } from './threadCommand.js';
+import { approvedPrompt, containerLine, followUpPrompt, planApproved, PLAN_MODE_NUDGE, promptSubmitted, resolveProject, resolveThreadId, sessionStarted, threadCommand, type Context } from './threadCommand.js';
 import { addThread, approvedTodo, conflictPrompt, inDir, markDelivered, messagesPrompt, todosDone, todoWindow, withDrafts } from './threads.js';
 
 const context = (dir: string, cwd: string, env: NodeJS.ProcessEnv = {}): Context => ({
@@ -413,6 +413,17 @@ test('approving a Planned thread\'s plan saves it and moves the thread to Active
 		threads.map(t => [t.id, t.plan, t.column]),
 		[['2', 'kept', 'polish'], ['1', '# Do it', 'active']],
 	);
+});
+
+test("a Planned thread's claude still in plan mode is told to call ExitPlanMode when the user writes", () => {
+	const { dir } = fixture([{ cwd: '/work/one' }, { cwd: '/work/two', column: 'active' }]);
+	const input = (cwd: string, permission_mode: string) => ({ cwd, hook_event_name: 'UserPromptSubmit', permission_mode, prompt: 'go' });
+	assert.equal(promptSubmitted(input('/work/one', 'plan'), context(dir, '/', { OO_THREAD_ID: '1' })), PLAN_MODE_NUDGE);
+	// Out of plan mode, or not Planned, or no thread: nothing.
+	assert.equal(promptSubmitted(input('/work/one', 'default'), context(dir, '/', { OO_THREAD_ID: '1' })), undefined);
+	assert.equal(promptSubmitted(input('/work/one', 'auto'), context(dir, '/', { OO_THREAD_ID: '1' })), undefined);
+	assert.equal(promptSubmitted(input('/work/two', 'plan'), context(dir, '/', { OO_THREAD_ID: '2' })), undefined);
+	assert.equal(promptSubmitted(input('/work/two', 'plan'), context(dir, '/', {})), undefined);
 });
 
 test('approving a plan made in a large conversation saves the checkpoints and stops, for a fresh claude to implement', async t => {
