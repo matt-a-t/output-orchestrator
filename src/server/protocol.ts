@@ -3,6 +3,13 @@
 //
 // A client may send requests and get a reply to each, and may subscribe to the board: it's then sent the whole
 // snapshot once, a patch after each change, and everything the core says.
+//
+// A command that asks the user something keeps running while it waits: the server sends the question (`ask`,
+// or `input` for a form to fill in, tagged with the request's id and its own askId) and the client sends back its
+// `answer`. A command's slow steps (claude writing a draft) come as `wait`s, shown with the forms in one popup, and
+// the client may send `signal`s back while one is up: cancel it, skip it, or take its result as it is (accept). A
+// client says what it can show with its `hello`; questions it can't show, and those still open when it goes, are
+// declined.
 
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,24 +21,41 @@ import type { PrStatus } from '../prHost.js';
 import type { DistributiveOmit, Request, Response } from '../requests.js';
 import { DATA_DIR, type State, type Thread } from '../state.js';
 import type { Status } from '../status.js';
-import type { Command, CommandContext, CommandReply } from './commands.js';
+import type { FormKind } from '../tmux.js';
+import type { Command, CommandContext, Show } from './commands.js';
 
 /** Where the server listens. */
 export const socketFile = (dir = DATA_DIR) => join(dir, 'oo.sock');
 
 /**
- * What a client asks: one of `oo thread`'s requests, what a key or screen of the board does (commands.ts), or to
- * stop the server. The id is the message's.
+ * What a client asks: one of `oo thread`'s requests, what a key or screen of the board does, or to stop the server;
+ * each an op of commands.ts's OPS. The id is the message's.
  */
 export type ServerRequest = DistributiveOmit<Request, 'id'> | Command | { op: 'shutdown' };
 
-/** The answer to a request: a Response, with what a command adds (see CommandReply). */
-export type Reply = Response & Partial<Omit<CommandReply, 'ok' | 'message'>>;
+/** The answer to a request: a Response, with where the client should look once it's done, and any data a command gives back. */
+export type Reply = Response & { show?: Show; data?: unknown };
+
+/** What a client can show its user: y/n questions, and forms with waits. One that declares nothing has every question declined. */
+export type Capability = 'ask' | 'edit';
+
+/**
+ * A slow step of a command, shown in the request's popup (titled `title`) until the next wait, form or reply:
+ * `cancel` says q cancels it, `accept` that a takes its result as it is, `skip` labels an s that skips it.
+ */
+export type Wait = { title: string; text: string; cancel?: boolean; accept?: boolean; skip?: string };
+
+/** q, s or a during a wait: `on` says whether accept is now on (a toggles it). */
+export type Signal = { action: 'cancel' | 'skip' } | { action: 'accept'; on: boolean };
 
 export type ClientMessage =
+	| { type: 'hello'; can: Capability[] }
 	| { type: 'subscribe' }
-	// `context`: what the client shows and its answers so far, for a command (see CommandContext).
-	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext };
+	// `context`: what the client shows, for a command (see CommandContext).
+	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext }
+	// To the request's question askId: y, n, or null for declined; to a form, the edited text, or null for closed.
+	| { type: 'answer'; id: string; askId: string; answer: string | null }
+	| ({ type: 'signal'; id: string } & Signal);
 
 /** How a command is going, before its reply: its busy line (null once it's done) or a message. */
 export type Progress = { busy?: string | null; message?: string };
@@ -43,6 +67,12 @@ export type ServerMessage =
 	| { type: 'patch'; patch: SnapshotPatch }
 	| { type: 'say'; message: string }
 	| ({ type: 'progress'; id: string } & Progress)
+	// A question the request asks, waiting for the client's answer. `no`: n does something too (else it's y or not).
+	| { type: 'ask'; id: string; askId: string; question: string; no: boolean }
+	// A form for the client to edit `text` in, in the request's popup (titled `title`), waiting for the edited text.
+	| { type: 'input'; id: string; askId: string; kind: 'edit'; title: string; form: FormKind; text: string }
+	// A slow step to show in the request's popup, or null: close the popup.
+	| { type: 'wait'; id: string; wait: Wait | null }
 	| { type: 'reply'; id: string; response: Reply };
 
 /** The snapshot as JSON carries it: its Sets and Maps as arrays. */

@@ -10,7 +10,8 @@ import { USER_SENDER, type Thread } from '../state.js';
 import { followUpPrompt } from '../threadCommand.js';
 import { fakeBoard, fakeCommand, fakeGh, fakeTmux, fixture, git, gitFixture, type FakeAnswer } from '../testHelpers.js';
 import { enterLocal } from './local.js';
-import { checkPr, openPr, quizMessage, type PrSteps } from './pr.js';
+import { CLOSED, type ProgressPopup } from '../tmux.js';
+import { CANT_SHOW_PR_FORM, checkPr, openPr, openPrFromBoard, quizMessage, type PrAsking, type PrSteps } from './pr.js';
 
 const BRANCH = 'oo/the-thing';
 const URL = 'https://github.com/o/r/pull/5';
@@ -274,4 +275,58 @@ test('quizMessage says how the pop quiz went, and that a failed one stopped the 
 	assert.equal(quizMessage(opened, { result: 'skipped', reason: 'claude' }), `${opened} · ⚠ no pop quiz: claude couldn't write one`);
 	assert.equal(quizMessage(opened, { result: 'skipped', reason: 'small', lines: 12 }), `${opened} · no pop quiz: only 12 lines changed`);
 	assert.equal(quizMessage(opened, { result: 'skipped', reason: 'you' }), `${opened} · pop quiz skipped`);
+});
+
+/** How a client opens a PR from the board: its popup (each form answered by `edit`), whether it shows it, and its answer to every question. */
+function asking(answer: 'y' | 'n' | null, { shows = true, edit = (text: string) => text as string | null } = {}) {
+	const asked: string[] = [];
+	const forms: string[] = [];
+	const popup = {
+		status: () => {},
+		cancellable: async () => CLOSED,
+		accepted: () => false,
+		edit: async (text: string, form: string) => (forms.push(form), edit(text) ?? CLOSED),
+		closed: new Promise(() => {}),
+		close: async () => {},
+	} as unknown as ProgressPopup;
+	const prAsking: PrAsking = { popup, shows, ask: async question => (asked.push(question), answer) };
+	return { prAsking, asked, forms };
+}
+
+const SAVED = { drafts: { pr: { title: 'saved', body: 'saved body' } } };
+
+test('opening a PR from the board: the PR form in the client\'s popup, edited, then pushed and opened', async t => {
+	const { origin, board, thread } = await threadInWorktree(t, SAVED);
+	const gh = fakeGh(t, { [`pr view ${BRANCH}`]: NO_PR, 'pr create': { stdout: URL }, 'pr view 5': status('OPEN') });
+	const client = asking(null, { edit: text => text.replace('saved', 'edited') });
+	await openPrFromBoard(board, thread(), client.prAsking);
+	// One line changed: too small for a quiz.
+	assert.deepEqual([client.asked, client.forms], [[], ['pr']]);
+	assert.equal(board.messages.at(-1), `Opened PR #5: ${URL} · no pop quiz: only 1 lines changed`);
+	assert.deepEqual(gh.calls().find(c => c[1] === 'create'), ['pr', 'create', '--head', BRANCH, '--title', 'edited', '--body-file', '-']);
+	assert.ok(await onOrigin(origin, BRANCH));
+	assert.equal(thread().column, 'pr');
+	await eventually(() => board.merge()['1'] !== undefined);
+});
+
+test("a client that can't show the PR form is asked whether to open it with the draft, and cancels by default", async t => {
+	const { origin, board, thread } = await threadInWorktree(t, SAVED);
+	fakeGh(t, { [`pr view ${BRANCH}`]: NO_PR });
+	const declined = asking(null, { shows: false });
+	await openPrFromBoard(board, thread(), declined.prAsking);
+	assert.deepEqual(declined.asked, [CANT_SHOW_PR_FORM]);
+	assert.equal(board.messages.at(-1), 'Cancelled');
+	assert.equal(await onOrigin(origin, BRANCH), false);
+	assert.equal(thread().column, 'polish');
+});
+
+test('skipping the quiz asks first, then opens the PR with the saved description as it is', async t => {
+	const { board, thread } = await threadInWorktree(t, SAVED);
+	const gh = fakeGh(t, { [`pr view ${BRANCH}`]: NO_PR, 'pr create': { stdout: URL }, 'pr view 5': status('OPEN') });
+	const sure = asking('y');
+	await openPrFromBoard(board, thread(), sure.prAsking, { skipQuiz: true });
+	assert.deepEqual([sure.asked, sure.forms], [["Open #1's PR without the pop quiz, with its saved description?"], []]);
+	assert.equal(board.messages.at(-1), `Opened PR #5: ${URL}`);
+	assert.deepEqual(gh.inputs(), ['saved body']);
+	await eventually(() => board.merge()['1'] !== undefined);
 });

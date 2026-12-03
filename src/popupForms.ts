@@ -2,7 +2,9 @@
 // the forms themselves, so the board's core can use them without loading Ink.
 
 import type { Answers, Grade, Quiz } from './quiz.js';
+import { EDITOR } from './editor.js';
 import { OO_COMMAND } from './status.js';
+import type { FormKind } from './tmux.js';
 
 /**
  * The commit form as an editor command for progressPopup, which runs it as `$editor "$dir/edit.md"`: joined
@@ -63,3 +65,6 @@ export function parseResultsReply(text: string): boolean {
 }
 
 export const score = (grades: Grade[]) => `${grades.filter(g => g.correct).length}/${grades.length}`;
+
+/** The editor command a tmux ProgressPopup runs for each form. */
+export const formEditor = (form: FormKind): string => ({ commit: COMMIT_FORM, pr: EDITOR, quiz: QUIZ_FORM })[form];

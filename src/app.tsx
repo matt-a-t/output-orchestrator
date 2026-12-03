@@ -4,7 +4,7 @@ import { resultMessage } from './errors.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
-import { clientBoard, type ClientUi } from './client/board.js';
+import { BOARD_CAN, clientBoard, type ClientUi } from './client/board.js';
 import { connectServer, type ServerConnection } from './server/client.js';
 import { buildId } from './server/protocol.js';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -43,7 +43,7 @@ async function reconnect(stopped: () => boolean): Promise<ServerConnection | nul
 		const next = await connectServer();
 		if (!next) continue;
 		try {
-			await next.subscribe();
+			await next.subscribe({ can: BOARD_CAN });
 		} catch {
 			continue;
 		}

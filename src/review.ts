@@ -382,12 +382,12 @@ export async function draftCommit(cwd: string, thread: Thread, signal?: AbortSig
 export async function writeCommit(progress: ProgressPopup, cwd: string, thread: Thread): Promise<CommitForm | null> {
 	const saved = thread.drafts?.commit;
 	if (saved) {
-		const edited = await progress.edit(commitFormText(saved));
+		const edited = await progress.edit(commitFormText(saved), 'commit');
 		return edited === CLOSED ? null : parseCommitForm(edited);
 	}
 	const drafted = await progress.cancellable('claude is writing the commit message', signal => draftCommit(cwd, thread, signal));
 	if (drafted === CLOSED) return null;
 	if (drafted && progress.accepted()) return { message: drafted, notes: '' };
-	const edited = await progress.edit(drafted ? commitFormText(drafted) : commitFormText('', "claude couldn't write a commit message; write one."));
+	const edited = await progress.edit(drafted ? commitFormText(drafted) : commitFormText('', "claude couldn't write a commit message; write one."), 'commit');
 	return edited === CLOSED ? null : parseCommitForm(edited);
 }

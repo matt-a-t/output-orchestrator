@@ -2,6 +2,7 @@
 import { basename, resolve } from 'node:path';
 import { execa } from 'execa';
 import { removeProject, saveProject } from './board/projects.js';
+import { BOARD_CAN } from './client/board.js';
 import { connectServer } from './server/client.js';
 import type { Command } from './server/commands.js';
 import { ensureServer, SERVER_USAGE, serverCommand } from './server/command.js';
@@ -187,7 +188,7 @@ if (cmd === 'project') {
 		console.error("oo: couldn't reach the oo server");
 		process.exit(1);
 	}
-	await connection.subscribe();
+	await connection.subscribe({ can: BOARD_CAN });
 	await (await import('./boardMain.js')).runBoard(connection);
 	process.exit(0);
 }

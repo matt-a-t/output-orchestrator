@@ -7,7 +7,11 @@ import { sendRequest } from '../requests.js';
 import { loadState } from '../state.js';
 import { fakeTmux, fixture, git, gitFixture } from '../testHelpers.js';
 import { connectServer, type ServerConnection } from './client.js';
-import { applyPatch, diffSnapshot, fromWire, socketFile, toWire } from './protocol.js';
+import { CLOSED, SKIPPED } from '../tmux.js';
+import { Asker } from './asker.js';
+import { remotePopup } from './remotePopup.js';
+import { OPS, performOp } from './commands.js';
+import { applyPatch, diffSnapshot, fromWire, socketFile, toWire, type ServerMessage } from './protocol.js';
 import { startServer } from './server.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -112,6 +116,21 @@ test("requests over the socket change the board and get its answer, and the boar
 	assert.match(unknown.message, /doesn't know `oo thread rename`/);
 });
 
+test("oo thread's requests and the board's commands are one table: queued requests still say how they went to every client", async () => {
+	const { dir, core } = await served();
+	assert.deepEqual(OPS.move, { queued: true });
+	assert.ok('run' in OPS.moveColumn && 'run' in OPS.shutdown);
+	const heard: string[] = [];
+	core.onSay(message => heard.push(message));
+	const connection = await client(dir);
+	const progress: unknown[] = [];
+	const response = await connection.request({ op: 'priority', thread: '1', priority: 'high' }, { onProgress: update => progress.push(update) });
+	assert.equal(response.ok, true, response.message);
+	assert.match(heard.at(-1)!, /^oo thread: /);
+	// Run on the request's own board, which tells it when it's done.
+	assert.deepEqual(progress.at(-1), { busy: null });
+});
+
 test('oo thread reaches a server over its socket, not requests.jsonl', async () => {
 	const { dir, core } = await served();
 	const response = await sendRequest({ op: 'add', project: 'p', title: 'over the socket', plan: '' }, { dir, timeoutMs: 2000 });
@@ -154,24 +173,46 @@ test('requests waiting when the server goes are answered, not left to time out',
 	assert.match(response.message, /closed before answering/);
 });
 
-test('a command that asks first stops at its question, and runs once sent again with the answer', async () => {
+test('a command asks its questions over the live channel and waits for the answer, asking each once', async () => {
 	const { dir, core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
 	const connection = await client(dir);
-	const asked = await connection.request({ op: 'finish', thread: '1' });
-	assert.equal(asked.ok, false);
-	assert.deepEqual(asked.needs, { question: 'Move #1 the thread to Done?', no: false });
-	assert.equal(core.state().threads[0]!.column, 'polish');
-
-	const declined = await connection.request({ op: 'finish', thread: '1' }, { context: { answers: { [asked.needs!.question]: 'n' } } });
-	assert.equal(declined.message, 'Cancelled');
-	assert.equal(core.state().threads[0]!.column, 'polish');
-
-	// The client's way: ask, and send it again with the answer.
+	connection.declare(['ask']);
 	const questions: string[] = [];
-	const reply = await connection.command({ op: 'finish', thread: '1' }, { ask: async needs => (questions.push(needs.question), 'y') });
+	const answering = (answer: 'y' | 'n' | null) => ({ timeoutMs: null, onAsk: async (question: string) => (questions.push(question), answer) });
+
+	const declined = await connection.request({ op: 'finish', thread: '1' }, answering('n'));
+	assert.deepEqual([declined.ok, declined.message], [true, 'Cancelled']);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+
+	const reply = await connection.request({ op: 'finish', thread: '1' }, answering('y'));
 	assert.equal(reply.ok, true, reply.message);
-	assert.deepEqual(questions, ['Move #1 the thread to Done?']);
+	assert.deepEqual(questions, ['Move #1 the thread to Done?', 'Move #1 the thread to Done?']);
 	assert.equal(core.state().threads[0]!.column, 'done');
+});
+
+test("a client that can't ask (oo thread) has its questions declined without being sent them", async () => {
+	const { dir, core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
+	const connection = await client(dir);
+	let asked = false;
+	const reply = await connection.request({ op: 'finish', thread: '1' }, { onAsk: async () => ((asked = true), 'y') });
+	assert.deepEqual([reply.ok, reply.message, asked], [true, 'Cancelled', false]);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+});
+
+test('a question still open when its client goes is declined, and the command finishes without doing it', async () => {
+	const { core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
+	const sent: ServerMessage[] = [];
+	const asker = new Asker('r1', message => sent.push(message), () => ['ask']);
+	const reply = performOp(core, { op: 'finish', thread: '1' }, 'r1', {}, () => {}, asker);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(sent.map(m => m.type), ['ask']);
+	// The client went (server.ts closes its requests' askers).
+	asker.close();
+	assert.deepEqual(await reply, { id: 'r1', ok: true, message: 'Cancelled' });
+	assert.equal(core.state().threads[0]!.column, 'polish');
+	// And one asked after is declined at once.
+	assert.equal(await asker.ask('Again?', false), null);
+	assert.equal(sent.length, 1);
 });
 
 test("a command's reply waits for what it runs, says where to look, and its busy line comes as progress", async () => {
@@ -201,10 +242,9 @@ test('commands refuse what the keys refuse, and say so', async () => {
 
 	const missing = await send({ op: 'open', thread: '9' });
 	assert.deepEqual([missing.ok, missing.message], [false, '✗ No thread #9']);
-	// Opening a PR takes the client's popups.
+	// Into PR opens its PR, which a thread whose directory has gone can't.
 	const intoPr = await send({ op: 'moveColumn', thread: '1', delta: 1 });
-	assert.equal(intoPr.ok, false);
-	assert.match(intoPr.message, /client's/);
+	assert.deepEqual([intoPr.ok, intoPr.message], [true, '⚠ /work/one no longer exists']);
 	assert.equal(core.state().threads[0]!.column, 'polish');
 
 	const acrossPriorities = await send({ op: 'swap', thread: '1', neighbour: '2', delta: -1 });
@@ -228,32 +268,91 @@ test('the details screen saves only what changed, over what the thread has now',
 	assert.deepEqual([empty.ok, empty.message], [false, '✗ Title is empty']);
 });
 
-test('approving a step: staged for the client to write its message from, then committed with it, and only what was reviewed', async t => {
+test('approving a step is one command: staged, its message written in the client\'s commit form, and only what was reviewed committed', async t => {
 	// No claude window to tell.
 	fakeTmux(t);
 	const { dir, project } = await gitFixture([]);
 	await git(project, 'checkout', '-q', '-b', 'work');
 	await git(project, 'config', 'user.name', 't');
 	await git(project, 'config', 'user.email', 't@t');
-	// An imported thread, working in the project's own checkout.
+	// An imported thread, working in the project's own checkout, with its message drafted (so no claude is run).
 	const { core } = await served(undefined, {}, { dir });
+	const todos = [{ subject: 'The step', status: 'review' as const }];
 	core.setState(s => ({
 		...s,
-		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos: [{ subject: 'The step', status: 'review' }] }],
+		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos, drafts: { commit: 'Add the new file' } }],
 	}));
 	const connection = await client(dir);
-	assert.deepEqual((await connection.request({ op: 'stage', thread: '1' })).data, { staged: false });
+	connection.declare(['ask', 'edit']);
+	const forms: unknown[] = [];
+	const waits: unknown[] = [];
+	const approve = (edit: (text: string) => string | null) =>
+		connection.request(
+			{ op: 'approve', thread: '1' },
+			{
+				timeoutMs: null,
+				onWait: wait => waits.push(wait),
+				onEdit: async (title, form, text) => {
+					forms.push([title, form, JSON.parse(text)]);
+					return edit(text);
+				},
+			},
+		);
+	const nothing = await approve(() => null);
+	assert.deepEqual([nothing.ok, nothing.message, forms.length], [true, 'Nothing to commit', 0]);
 
 	writeFileSync(join(project, 'new.txt'), 'new\n');
-	const staged = await connection.request({ op: 'stage', thread: '1' });
-	assert.deepEqual(staged.data, { staged: true });
-	// claude, still at work while the message is written: not part of the step that was reviewed.
-	writeFileSync(join(project, 'later.txt'), 'later\n');
-	const approved = await connection.request({ op: 'approve', thread: '1', message: 'Add the new file' });
+	const cancelled = await approve(() => null);
+	assert.equal(cancelled.message, '⚠ Commit cancelled (changes left staged)');
+	assert.deepEqual(forms, [[' commit ', 'commit', { message: 'Add the new file' }]]);
+
+	const approved = await approve(text => {
+		// claude, still at work while the message is written: not part of the step that was reviewed.
+		writeFileSync(join(project, 'later.txt'), 'later\n');
+		return JSON.stringify({ ...JSON.parse(text), notes: '' });
+	});
 	assert.equal(approved.ok, true, approved.message);
 	assert.match(approved.message, /^Committed step on work · ✓ The step/);
 	assert.equal((await git(project, 'log', '-1', '--format=%s')).stdout, 'Add the new file');
 	assert.equal((await git(project, 'show', '--name-only', '--format=', 'HEAD')).stdout, 'new.txt');
 	assert.match((await git(project, 'status', '--porcelain')).stdout, /\?\? later\.txt/);
 	assert.equal(core.state().threads[0]!.todos![0]!.status, 'done');
+	// The popup showed committing, then closed.
+	assert.deepEqual(waits.slice(-2), [{ title: ' commit ', text: 'committing' }, null]);
+});
+
+test("a remote popup's step runs on the server: q aborts it, s skips it, a takes its result as it is", async () => {
+	const sent: ServerMessage[] = [];
+	const asker = new Asker('r1', message => sent.push(message), () => ['edit']);
+	const popup = remotePopup(asker, ' pull request ');
+	const aborted: boolean[] = [];
+	const step = (signal: AbortSignal) => new Promise<string>(resolve => signal.addEventListener('abort', () => (aborted.push(true), resolve('aborted'))));
+
+	const cancelling = popup.cancellable('claude is writing', step);
+	asker.signal({ action: 'cancel' });
+	assert.equal(await cancelling, CLOSED);
+	assert.deepEqual(aborted, [true]);
+	assert.deepEqual(sent[0], { type: 'wait', id: 'r1', wait: { title: ' pull request ', text: 'claude is writing', cancel: true, accept: true } });
+
+	const skipping = popup.cancellable('claude is writing your pop quiz', step, { accept: false, skip: 'skip the quiz' });
+	asker.signal({ action: 'skip' });
+	assert.equal(await skipping, SKIPPED);
+
+	let finish: (text: string) => void = () => {};
+	const accepting = popup.cancellable('claude is writing', () => new Promise<string>(resolve => (finish = resolve)));
+	asker.signal({ action: 'accept', on: true });
+	finish('the draft');
+	assert.equal(await accepting, 'the draft');
+	assert.equal(popup.accepted(), true);
+
+	// The form, answered; then closed by the client going.
+	const editing = popup.edit('text', 'pr');
+	const input = sent.at(-1) as Extract<ServerMessage, { type: 'input' }>;
+	assert.deepEqual([input.type, input.form, input.title], ['input', 'pr', ' pull request ']);
+	asker.answer(input.askId, 'edited');
+	assert.equal(await editing, 'edited');
+	const left = popup.cancellable('claude is writing', step);
+	asker.close();
+	assert.equal(await left, CLOSED);
+	await popup.close();
 });

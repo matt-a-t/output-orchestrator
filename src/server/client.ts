@@ -6,8 +6,37 @@ import { connect, type Socket } from 'node:net';
 import type { Snapshot } from '../core/core.js';
 import { CLOSED_BEFORE_ANSWERING, noAnswerWithin } from '../requests.js';
 import { DATA_DIR } from '../state.js';
-import type { Command, CommandContext, Needs } from './commands.js';
-import { applyPatch, fromWire, onMessages, send, socketFile, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
+import type { YesNo } from './asker.js';
+import type { CommandContext } from './commands.js';
+import type { FormKind } from '../tmux.js';
+import {
+	applyPatch,
+	fromWire,
+	onMessages,
+	send,
+	socketFile,
+	type Capability,
+	type Progress,
+	type Reply,
+	type ServerMessage,
+	type ServerRequest,
+	type Signal,
+	type Wait,
+} from './protocol.js';
+
+/**
+ * What a request's caller does as it goes: shows its progress, asks the user its questions and has them fill in
+ * its forms (none: declined), and shows its waits, sending back the user's signals during them.
+ */
+export type RequestHandlers = {
+	onProgress?: (update: Progress) => void;
+	/** Ask `question` (`no`: n does something too), resolving with the answer or null for declined. */
+	onAsk?: (question: string, no: boolean) => Promise<YesNo>;
+	/** Edit `text` in `form` in the request's popup (titled `title`), resolving with the edited text or null for closed. */
+	onEdit?: (title: string, form: FormKind, text: string) => Promise<string | null>;
+	/** Show a wait in the request's popup, or (null) close it; `signal` sends q, s or a back. */
+	onWait?: (wait: Wait | null, signal: (signal: Signal) => void) => void;
+};
 
 export class ServerConnection {
 	/** The server's build and pid, from its hello. */
@@ -15,7 +44,7 @@ export class ServerConnection {
 	#snapshot: Snapshot | undefined;
 	readonly #listeners = new Set<() => void>();
 	readonly #sayListeners = new Set<(message: string) => void>();
-	readonly #waiting = new Map<string, { resolve: (reply: Reply) => void; onProgress?: (update: Progress) => void }>();
+	readonly #waiting = new Map<string, { resolve: (reply: Reply) => void } & RequestHandlers>();
 	readonly #closeListeners = new Set<() => void>();
 	#closed = false;
 
@@ -36,13 +65,18 @@ export class ServerConnection {
 		return this.#closed;
 	}
 
+	/** Tell the server what this client can show its user (see Capability), for the requests it sends after. */
+	declare(can: Capability[]): void {
+		send(this.socket, { type: 'hello', can });
+	}
+
 	/**
 	 * Send `request` and wait for its reply, giving up after `timeoutMs` (none: wait as long as it takes). A command
-	 * goes with `context`, and says how it's going to `onProgress` meanwhile.
+	 * goes with `context`, says how it's going to `onProgress` meanwhile, and asks its questions with `onAsk`.
 	 */
 	request(
 		request: ServerRequest,
-		{ timeoutMs = 30_000, context, onProgress }: { timeoutMs?: number | null; context?: CommandContext; onProgress?: (update: Progress) => void } = {},
+		{ timeoutMs = 30_000, context, onProgress, onAsk, onEdit, onWait }: { timeoutMs?: number | null; context?: CommandContext } & RequestHandlers = {},
 	): Promise<Reply> {
 		const id = randomUUID();
 		if (this.#closed) return Promise.resolve({ id, ok: false, message: CLOSED_BEFORE_ANSWERING });
@@ -60,31 +94,19 @@ export class ServerConnection {
 					resolve(reply);
 				},
 				onProgress,
+				onAsk,
+				onEdit,
+				onWait,
 			});
 			send(this.socket, { type: 'request', id, request, ...(context && { context }) });
 		});
 	}
 
 	/**
-	 * Run a command, asking (`ask`) each question it stops at and sending it again with the answer, until it's done
-	 * or a question goes unanswered (null: cancelled).
+	 * Ask for the board's snapshot and its changes, saying what this client can show its user (see declare);
+	 * resolves once the first snapshot has come.
 	 */
-	async command(
-		command: Command,
-		{ context = {}, ask, onProgress }: { context?: CommandContext; ask: (needs: Needs) => Promise<'y' | 'n' | null>; onProgress?: (update: Progress) => void },
-	): Promise<Reply> {
-		const answers = { ...context.answers };
-		for (;;) {
-			const reply = await this.request(command, { timeoutMs: null, context: { ...context, answers }, onProgress });
-			if (!reply.needs) return reply;
-			const answer = await ask(reply.needs);
-			if (!answer) return { id: reply.id, ok: true, message: 'Cancelled' };
-			answers[reply.needs.question] = answer;
-		}
-	}
-
-	/** Ask for the board's snapshot and its changes; resolves once the first snapshot has come. */
-	subscribe(): Promise<Snapshot> {
+	subscribe({ can = [] }: { can?: Capability[] } = {}): Promise<Snapshot> {
 		if (this.#snapshot) return Promise.resolve(this.#snapshot);
 		return new Promise((resolve, reject) => {
 			const stop = this.onChange(() => {
@@ -93,6 +115,7 @@ export class ServerConnection {
 				resolve(this.#snapshot!);
 			});
 			const stopClose = this.onClose(() => reject(new Error('The board closed before sending its snapshot')));
+			if (can.length) this.declare(can);
 			send(this.socket, { type: 'subscribe' });
 		});
 	}
@@ -143,6 +166,22 @@ export class ServerConnection {
 			case 'progress': {
 				const { id, type: _, ...update } = message;
 				this.#waiting.get(id)?.onProgress?.(update);
+				return;
+			}
+			case 'ask':
+			case 'input': {
+				const { id, askId } = message;
+				const waiting = this.#waiting.get(id);
+				const asked =
+					message.type === 'ask'
+						? waiting?.onAsk?.(message.question, message.no)
+						: waiting?.onEdit?.(message.title, message.form, message.text);
+				void (asked ?? Promise.resolve(null)).catch(() => null).then(answer => send(this.socket, { type: 'answer', id, askId, answer }));
+				return;
+			}
+			case 'wait': {
+				const { id } = message;
+				this.#waiting.get(id)?.onWait?.(message.wait, signal => send(this.socket, { type: 'signal', id, ...signal }));
 				return;
 			}
 			case 'reply': {

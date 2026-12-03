@@ -9,9 +9,13 @@ import { errorMessage } from '../errors.js';
 import type { DistributiveOmit, Request } from '../requests.js';
 import type { ServerConnection } from '../server/client.js';
 import type { Command } from '../server/commands.js';
-import type { Reply } from '../server/protocol.js';
+import type { Capability, Reply } from '../server/protocol.js';
 import type { Project, State, Thread } from '../state.js';
 import type { Status } from '../status.js';
+import { requestPopup } from './popup.js';
+
+/** What the terminal board can show its user, for the server to ask it (see Capability). */
+export const BOARD_CAN: Capability[] = ['ask', 'edit'];
 
 /** What a client shows of the board (as the server's actions do, see BoardUi), and asks with. */
 export type ClientUi = Omit<BoardUi, 'ask'> & {
@@ -76,9 +80,13 @@ export function clientBoard(connection: ServerConnection, ui: ClientUi): ClientB
 		},
 		command: async command => {
 			const key = nextCommand++;
-			const reply = await connection.command(command, {
+			const popup = requestPopup();
+			const reply = await connection.request(command, {
+				onWait: popup.onWait,
+				onEdit: popup.onEdit,
+				timeoutMs: null,
 				context: { shown: ui.shown().map(t => t.id), columns: [...ui.shownColumns()] },
-				ask: needs => new Promise(resolve => ui.ask(needs.question, () => resolve('y'), needs.no ? () => resolve('n') : undefined, () => resolve(null))),
+				onAsk: (question, no) => new Promise(resolve => ui.ask(question, () => resolve('y'), no ? () => resolve('n') : undefined, () => resolve(null))),
 				onProgress: update => {
 					if (update.busy !== undefined) {
 						if (update.busy === null) commands.delete(key);
@@ -88,6 +96,7 @@ export function clientBoard(connection: ServerConnection, ui: ClientUi): ClientB
 					if (update.message !== undefined) ui.setMessage(update.message);
 				},
 			});
+			await popup.close();
 			if (commands.delete(key)) showBusy();
 			if (reply.show) ui.showAtEnd(reply.show.column);
 			ui.setMessage(reply.message);

@@ -10,6 +10,7 @@ tables here list every bound key, so keep the two in step.
 |---|---|
 | `h`/`l` `j`/`k` | move (arrows too) |
 | `H`/`L` | move the thread a column (`H` on a Planned one shelves it in IDEAS, `L` brings it back; `H` brings an archived one back to Done) |
+| `S` | open its PR skipping the pop quiz, with its saved or claude's description as it is (asks first) |
 | `J`/`K` | reorder within its column, among the threads of its priority |
 | `⏎` | open (or resume) its claude |
 | `w` / `W` | wake it / every thread closed mid-work ("keep going") |
