@@ -5,8 +5,8 @@ import { Box, Text, useInput } from 'ink';
 import { runSessionName, type RunStatus } from '../commands.js';
 import { loop } from '../input.js';
 import type { ProjectCommand } from '../state.js';
-import type { Board } from './board.js';
-import { runCommand, stopRun, where, type RunTarget } from './runs.js';
+import type { ClientBoard } from '../client/board.js';
+import { where, type RunTarget } from './runs.js';
 
 /** How a run is going, for the list. */
 function statusText(status: RunStatus | undefined): [string, string | undefined] {
@@ -17,7 +17,7 @@ function statusText(status: RunStatus | undefined): [string, string | undefined]
 }
 
 type Props = {
-	board: Board;
+	board: ClientBoard;
 	target: RunTarget;
 	// Whether it takes keys (not while the board is busy).
 	active: boolean;
@@ -42,11 +42,11 @@ export function RunPicker({ board, target, active, onClose }: Props) {
 			if (!cmd) return;
 			if (key.return || /^[1-9]$/.test(input) || input === 'R') {
 				onClose();
-				return void board.run(() => runCommand(board, target, cmd, input === 'R'), `running ${cmd.name}`);
+				return void board.command({ op: 'run', project: project.name, thread: thread?.id, command: cmd.name, action: input === 'R' ? 'restart' : 'run' });
 			}
 			if (input === 'X') {
 				if (!statusOf(cmd)) return board.setMessage(`${cmd.name} isn't running for ${where(target)}`);
-				return void board.run(() => stopRun(board, target, cmd), `stopping ${cmd.name}`);
+				return void board.command({ op: 'run', project: project.name, thread: thread?.id, command: cmd.name, action: 'stop' });
 			}
 		},
 		{ isActive: active },

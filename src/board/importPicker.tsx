@@ -3,13 +3,12 @@
 import { useState } from 'react';
 import { Text } from 'ink';
 import type { Project, Thread } from '../state.js';
-import { importThread } from './adding.js';
 import { recentlyActive, timeAgo, type OutsideThread } from '../transcripts.js';
-import type { Board } from './board.js';
+import type { ClientBoard } from '../client/board.js';
 import { ScrollList } from './scrollList.js';
 
 type ProjectProps = {
-	board: Board;
+	board: ClientBoard;
 	// Whether it takes keys (not while the board is busy).
 	active: boolean;
 	onPick: (project: Project) => void;
@@ -54,7 +53,7 @@ export function ImportProject({ board, active, onPick, onClose }: ProjectProps) 
 }
 
 type ListProps = {
-	board: Board;
+	board: ClientBoard;
 	project: string;
 	threads: OutsideThread[];
 	active: boolean;
@@ -77,7 +76,8 @@ export function ImportList({ board, project, threads, active, onClose, onShow }:
 			if (!onShow(linked)) board.setMessage(`That thread is already imported as archived #${linked.id}`);
 			return;
 		}
-		importThread(board, project, outside);
+		const { id, transcriptPath, cwd, title, firstPrompt } = outside;
+		void board.command({ op: 'import', project, outside: { id, transcriptPath, cwd, title, firstPrompt } });
 	};
 
 	return (

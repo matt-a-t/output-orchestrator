@@ -4,10 +4,8 @@ import { stillWorking } from '../errors.js';
 import { COLUMNS, type Thread } from '../state.js';
 import { doneProblem, forwardedMoveProblem, forwardsPorts, merged, moveProblem, moveWarning, priorityOf, shelveProblem, unblockedNote, unstackChildren } from '../threads.js';
 import { threadWindowName } from '../tmux.js';
-import type { Binding } from './bindings.js';
-import { onThread, type Board } from './board.js';
+import type { Board } from './board.js';
 import { restartClaude } from './claude.js';
-import { openPrFromBoard } from './pr.js';
 import { syncWorktree } from './worktree.js';
 
 export function moveThread(board: Board, thread: Thread, column: (typeof COLUMNS)[number]) {
@@ -28,7 +26,8 @@ export function moveThread(board: Board, thread: Thread, column: (typeof COLUMNS
 	if (warning) board.setMessage(warning);
 	// Done closes its claude window.
 	if (column === 'done' && status === 'working') return board.setMessage(`⚠ ${stillWorking(thread.id)}`);
-	if (column === 'pr') return void board.run(() => openPrFromBoard(board, thread), 'opening PR');
+	// Its popups are the client's (see client/flows.ts's openPr), and the PR is opened by `oo thread`'s pr.
+	if (column === 'pr') return board.setMessage("✗ Moving into PR is the client's: prPrepare, then pr");
 	const move = async () => {
 		const unblocked = unblockedNote(board.state(), thread.id, column);
 		board.setColumn(thread.id, column);
@@ -119,14 +118,3 @@ export function swapThreads(board: Board, thread: Thread, neighbour: Thread, del
 	});
 	return true;
 }
-
-export const moveKeys: Binding[] = [
-	{
-		key: 'H',
-		run: onThread((board, thread) => moveColumn(board, thread, -1), { hidden: true }),
-		help: { section: 'Board', keys: 'H/L', what: 'move the thread a column (H: Planned → IDEAS, archived → Done; L: IDEAS → Planned)' },
-	},
-	{ key: 'L', run: onThread((board, thread) => moveColumn(board, thread, 1), { hidden: true }) },
-	{ key: 'F', run: onThread(finishThread), help: { section: 'Board', what: 'straight to Done' } },
-	{ key: 'x', run: onThread(archiveThread, { hidden: true }), help: { section: 'Board', what: 'archive (an IDEAS one too)' } },
-];

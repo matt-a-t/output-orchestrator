@@ -41,7 +41,7 @@ export function jobTracker(setMessage: (message: string) => void, changed: (jobs
 const busyMessage = (thread: Thread, job: Job) => `⚠ #${thread.id} is busy (${job.label})`;
 
 /** Why nothing else can be done to the thread right now: it has a job running. */
-export function jobProblem(board: Board, thread: Thread): string | undefined {
+export function jobProblem(board: Pick<Board, 'jobs'>, thread: Thread): string | undefined {
 	const job = board.jobs().get(thread.id);
 	return job && busyMessage(thread, job);
 }

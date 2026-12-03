@@ -5,7 +5,8 @@ import { Box, Text, measureElement, useInput, type DOMElement } from 'ink';
 import { ScrollBar } from './board/scrollList.js';
 import { editCommands } from './editor.js';
 import { errorMessage, messageColor } from './errors.js';
-import { removeProblem, removeProject, saveProject } from './board/projects.js';
+import { removeProblem, saveProject } from './board/projects.js';
+import type { ClientBoard } from './client/board.js';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from './fieldText.js';
 import { choiceStep, fieldKey, fieldStep, isBack, isSubmit, loop, nextField, type Edit } from './input.js';
 import { scrollWindow } from './scroll.js';
@@ -88,7 +89,7 @@ type Form = { original?: string; project: Project; container: ContainerText; fie
 
 type Props = {
 	state: State;
-	setState: (update: (s: State) => State) => void;
+	board: ClientBoard;
 	onClose: () => void;
 };
 
@@ -97,7 +98,7 @@ function expandPath(path: string): string {
 }
 
 /** Full-screen list of projects: add, edit (name, abbreviation, colour, path, tickets, hooks) and remove. */
-export function ProjectsView({ state, setState, onClose }: Props) {
+export function ProjectsView({ board, state, onClose }: Props) {
 	const [index, setIndex] = useState(0);
 	const [form, setForm] = useState<Form | null>(null);
 	const [confirmRemove, setConfirmRemove] = useState(false);
@@ -123,10 +124,12 @@ export function ProjectsView({ state, setState, onClose }: Props) {
 		};
 		const saved = saveProject(state, project, form.original);
 		if ('problem' in saved) return setMessage(`✗ ${saved.problem}`);
-		setState(() => saved.state);
-		setForm(null);
-		if (form.original === undefined) setIndex(state.projects.length);
-		setMessage(saved.message);
+		void board.command({ op: 'saveProject', project, ...(form.original !== undefined && { original: form.original }) }).then(reply => {
+			setMessage(reply.message);
+			if (!reply.ok) return;
+			setForm(null);
+			if (form.original === undefined) setIndex(state.projects.length);
+		});
 	};
 
 	useInput((input, key) => {
@@ -173,10 +176,7 @@ export function ProjectsView({ state, setState, onClose }: Props) {
 		if (confirmRemove) {
 			setConfirmRemove(false);
 			if (input !== 'y' || !current) return setMessage('Cancelled');
-			const removed = removeProject(state, current.name);
-			if ('problem' in removed) return setMessage(`✗ ${removed.problem}`);
-			setState(() => removed.state);
-			return setMessage(removed.message);
+			return void board.command({ op: 'removeProject', name: current.name }).then(reply => setMessage(reply.message));
 		}
 		if (key.escape || input === 'q' || input === 'P') return onClose();
 		if (input === 'j' || key.downArrow) return setIndex(loop(row, 1, state.projects.length));

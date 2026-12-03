@@ -2,14 +2,13 @@
 
 import { render } from 'ink';
 import { App } from './app.js';
-import type { BoardCore } from './core/core.js';
 import { mouseStdin, reportMouse } from './mouse.js';
+import type { ServerConnection } from './server/client.js';
 
-export async function runBoard(core: BoardCore): Promise<void> {
+/** The terminal board, a client of the server on `connection` (subscribed to it already), until it quits. */
+export async function runBoard(connection: ServerConnection): Promise<void> {
 	// Rewrite only the lines that changed: redrawing the whole full-screen frame on each keystroke flashes.
-	const ink = render(<App core={core} />, { stdin: mouseStdin(), incrementalRendering: true });
+	const ink = render(<App connection={connection} />, { stdin: mouseStdin(), incrementalRendering: true });
 	reportMouse();
-	// After the first paint: the first statuses poll reads the whole events file.
-	setImmediate(() => core.start());
 	await ink.waitUntilExit();
 }

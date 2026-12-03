@@ -21,6 +21,8 @@ import { errorMessage } from '../errors.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
 import type { OutsideThread } from '../transcripts.js';
+import type { QuizRecord } from '../quiz.js';
+import { forwardedMoveProblem, moveProblem } from '../threads.js';
 
 export type Command =
 	// The keys on a thread: ⏎, w, H/L (moving into PR is the client's, with prPrepare and `oo thread`'s pr), F, x, o, u.
@@ -41,6 +43,8 @@ export type Command =
 	| { op: 'comment'; thread: string; text: string }
 	// Moving into PR: check it can open, and where from (its data, PrPrepared), before the client writes the description.
 	| { op: 'prPrepare'; thread: string }
+	// The pop quiz taken before a PR that didn't open (failed, or cancelled after), kept for z.
+	| { op: 'quiz'; thread: string; record: QuizRecord }
 	// v, once the PR viewer says what to do.
 	| { op: 'merge'; thread: string }
 	| { op: 'review'; thread: string; review: PrReview }
@@ -67,6 +71,7 @@ export const COMMAND_OPS = [
 	'approve',
 	'comment',
 	'prPrepare',
+	'quiz',
 	'merge',
 	'review',
 	'edit',
@@ -231,12 +236,19 @@ async function perform(board: Board, command: Command): Promise<unknown> {
 			let prepared: PrPrepared | undefined;
 			await onKey(board, command.thread, (board, thread) =>
 				board.run(async () => {
+					// As moving it does (see moveThread), before the client's popups.
+					const problem = forwardedMoveProblem(board.project(thread.project), thread, 'pr') ?? moveProblem(board.state(), thread, 'pr');
+					if (problem) return board.setMessage(problem);
 					const ready = await preparePr(board, thread, text => board.setBusy(text));
 					if ('problem' in ready) return board.setMessage(`✗ ${ready.problem}`);
 					prepared = { cwd: ready.cwd, branch: ready.thread.branch, against: ready.against, existing: ready.existing?.number };
 				}, 'checking the PR can open'),
 			);
 			return prepared;
+		}
+		case 'quiz': {
+			const thread = threadOf(board, command.thread);
+			return thread && board.updateThread(thread.id, { quiz: command.record });
 		}
 		case 'merge':
 			return inThreadWorktree(board, command.thread, (cwd, thread) => (thread.pr ? mergeThreadPr(board, cwd, thread.pr.number, thread) : noPr(board, thread)));

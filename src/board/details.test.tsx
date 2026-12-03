@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Box, renderToString } from 'ink';
 import type { PrStatus } from '../prHost.js';
-import { fakeBoard, fixture } from '../testHelpers.js';
+import { fakeClientBoard, fixture } from '../testHelpers.js';
 import { Details, DETAIL_TABS, type DetailTab } from './details.js';
 
 const { state } = fixture([
@@ -29,7 +29,7 @@ const { state } = fixture([
 	},
 	{ title: 'The blocker' },
 ]);
-const board = fakeBoard(state);
+const board = fakeClientBoard(state);
 const thread = state.threads[0]!;
 
 const render = (tab: DetailTab) =>

@@ -82,23 +82,19 @@ export class BoardCore {
 	// `oo thread local` moves waiting for the thread's claude to finish its turn: thread id → entering.
 	readonly pendingLocal = new Map<string, boolean>();
 	#jobs: Jobs;
-	#client: (() => BoardUi) | undefined;
 	/**
-	 * The UI the core's own loops act with. Their messages go to every client (`say`). Being busy, questions and
-	 * what's shown are the attached client's (`attach`); with none, nothing shows as busy and questions are declined.
+	 * The UI the core's own loops act with. Their messages go to every client (`say`). No client answers their
+	 * questions (a client's commands ask their own, see server/commands.ts), so those are declined, saying so;
+	 * and nothing is on anyone's screen for them to show.
 	 */
 	readonly ui: BoardUi = {
 		setMessage: message => this.say(message),
-		setBusy: label => this.#client?.().setBusy(label),
-		ask: (question, yes, no) => {
-			const client = this.#client?.();
-			if (client) return client.ask(question, yes, no);
-			this.say(`⚠ ${question} — no board open to answer, so not done`);
-		},
-		shown: () => this.#client?.().shown() ?? [],
-		shownColumns: () => this.#client?.().shownColumns() ?? COLUMNS,
-		showAtEnd: column => this.#client?.().showAtEnd(column),
-		openDetails: (thread, tab) => this.#client?.().openDetails(thread, tab),
+		setBusy: () => {},
+		ask: question => this.say(`⚠ ${question} — nobody to answer that, so not done`),
+		shown: () => [],
+		shownColumns: () => COLUMNS,
+		showAtEnd: () => {},
+		openDetails: () => {},
 	};
 	/** The board the core's loops act on. */
 	readonly board: Board;
@@ -167,17 +163,6 @@ export class BoardCore {
 	 * Key handlers `void` it; a request awaits it.
 	 */
 	startJob = (thread: Thread, job: Job, fn: () => Promise<void>): Promise<void> => this.#jobs.startJob(thread, job, fn);
-
-	/**
-	 * Show the core's questions, busy line and what's on screen through `ui` (the latest, each time), until the
-	 * returned function is called. One client at a time: the terminal board.
-	 */
-	attach = (ui: () => BoardUi): (() => void) => {
-		this.#client = ui;
-		return () => {
-			if (this.#client === ui) this.#client = undefined;
-		};
-	};
 
 	/** Tell the clients something, for their message line. */
 	say = (message: string): void => {

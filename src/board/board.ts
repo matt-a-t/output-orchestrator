@@ -84,8 +84,8 @@ export function boardOn(core: BoardData, ui: BoardUi): Board {
  * None act on a thread while it has a job running in the background.
  */
 export const onThread =
-	(run: (board: Board, thread: Thread) => unknown, { hidden = false } = {}) =>
-	(board: Board, thread: Thread | undefined) => {
+	<B extends Pick<Board, 'jobs' | 'setMessage'>>(run: (board: B, thread: Thread) => unknown, { hidden = false } = {}) =>
+	(board: B, thread: Thread | undefined) => {
 		if (!thread) return;
 		const busy = jobProblem(board, thread);
 		if (busy) return board.setMessage(busy);

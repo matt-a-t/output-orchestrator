@@ -4,11 +4,10 @@ import { resultMessage } from './errors.js';
 import { loop } from './input.js';
 import { ProjectsView } from './projects.js';
 import { SearchBox, useSearch } from './search.js';
-import { boardOn, type BoardUi } from './board/board.js';
-import type { BoardCore } from './core/core.js';
+import { clientBoard, type ClientUi } from './client/board.js';
+import type { ServerConnection } from './server/client.js';
 import { useCore } from './board/useCore.js';
 import { runBinding } from './board/bindings.js';
-import { swapThreads } from './board/moves.js';
 import { Columns, newColumnsLayout } from './board/columns.js';
 import { Details, type DetailTab } from './board/details.js';
 import { Footer } from './board/footer.js';
@@ -21,7 +20,7 @@ import { runTarget, type RunTarget } from './board/runs.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
 import { listOutsideThreads, type OutsideThread } from './transcripts.js';
-import { applyRequest, byPriority, matchesSearch, priorityOf, withPriority } from './threads.js';
+import { byPriority, matchesSearch, priorityOf } from './threads.js';
 import { closeOoWindows, ooWindows, threadWindowName } from './tmux.js';
 
 /** What fills the space between the title and the footer: the columns, or a view in their place. */
@@ -38,10 +37,10 @@ type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: 
 
 const BOARD: Screen = { kind: 'board' };
 
-export function App({ core }: { core: BoardCore }) {
+export function App({ connection }: { connection: ServerConnection }) {
 	const { exit } = useApp();
 	const { columns: width, rows: height } = useWindowSize();
-	const { state, unreviewed, merge, jobs } = useCore(core);
+	const { state, unreviewed, merge, jobs } = useCore(connection);
 	const [cursor, setCursor] = useState({ col: 0, row: 0 });
 	const [filter, setFilter] = useState<string | null>(null);
 	const filterRef = useRef(filter);
@@ -77,9 +76,9 @@ export function App({ core }: { core: BoardCore }) {
 	// The thread B is picking a blocker for, while the cursor moves to the one it waits on.
 	const [picking, setPicking] = useState<string | null>(null);
 	// An action waiting on y, and maybe another on n (any other key cancels); its question is shown as the message.
-	const [confirm, setConfirm] = useState<{ yes: () => void; no?: () => void } | null>(null);
-	const ask = (question: string, yes: () => void, no?: () => void) => {
-		setConfirm({ yes, no });
+	const [confirm, setConfirm] = useState<{ yes: () => void; no?: () => void; cancel?: () => void } | null>(null);
+	const ask = (question: string, yes: () => void, no?: () => void, cancel?: () => void) => {
+		setConfirm({ yes, no, cancel });
 		// A question with an n answer says what y and n do itself.
 		setMessage(no ? question : `${question} y to confirm`);
 	};
@@ -94,28 +93,32 @@ export function App({ core }: { core: BoardCore }) {
 
 	const reorder = (thread: Thread, delta: number) => {
 		const neighbour = colThreads[row + delta];
-		if (!neighbour || !swapThreads(board, thread, neighbour, delta)) return;
-		setCursor({ col: cursor.col, row: row + delta });
+		if (!neighbour) return;
+		void board.command({ op: 'swap', thread: thread.id, neighbour: neighbour.id, delta: delta < 0 ? -1 : 1 }).then(reply => {
+			if (reply.ok && !reply.message) setCursor({ col: cursor.col, row: row + delta });
+		});
 	};
 
 	/** !: the next priority (normal, high, low), keeping the cursor on the thread as it moves up or down the column. */
 	const cyclePriority = (thread: Thread) => {
 		const priority = PRIORITIES[(PRIORITIES.indexOf(priorityOf(thread)) + 2) % PRIORITIES.length]!;
-		core.updateThread(thread.id, withPriority(priority));
-		const column = byPriority(colThreads.map(t => (t.id === thread.id ? { ...t, ...withPriority(priority) } : t)));
-		setCursor({ col: cursor.col, row: column.findIndex(t => t.id === thread.id) });
-		setMessage(`#${thread.id} is ${priority} priority`);
+		void board.request({ op: 'priority', thread: thread.id, priority }).then(reply => {
+			if (!reply.ok) return setMessage(resultMessage(reply));
+			const column = byPriority(board.state().threads.filter(t => t.column === thread.column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)));
+			setCursor({ col: cursor.col, row: Math.max(0, column.findIndex(t => t.id === thread.id)) });
+			setMessage(`#${thread.id} is ${priority} priority`);
+		});
 	};
 
 	/** Q: quit and close every thread and hook window and stop every run (r), warning about claudes still working in them. */
 	const quitClosingWindows = async () => {
 		const windows = await ooWindows();
-		const runs = core.runs().size;
-		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
-		const working = core.state().threads
-			.filter(t => core.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
+		const runs = board.runs().size;
+		if (windows.length === 0 && runs === 0) return ask(`Quit?${jobsWarning(board.jobs())}`, exit);
+		const working = board.state().threads
+			.filter(t => board.statuses()[t.id] === 'working' && windows.includes(threadWindowName(t.id)))
 			.map(t => `#${t.id}`);
-		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(core.jobs());
+		const warning = (working.length ? ` ⚠ ${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} still working` : '') + jobsWarning(board.jobs());
 		const count = [
 			windows.length ? `${windows.length} window${windows.length === 1 ? '' : 's'}` : '',
 			runs ? `${runs} run${runs === 1 ? '' : 's'}` : '',
@@ -132,42 +135,40 @@ export function App({ core }: { core: BoardCore }) {
 	};
 
 	// What the board's actions show, here: built afresh each render, but reading the latest of everything through refs.
-	const ui: BoardUi = {
+	const ui: ClientUi = {
 		setMessage,
 		setBusy,
 		ask,
-		shown: () => core.state().threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
+		shown: () => connection.snapshot().state.threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
 		openDetails: (thread, tab) => setScreen({ kind: 'details', threadId: thread.id, tab }),
 		showAtEnd: column =>
 			setCursor({
 				col: shownColumnsRef.current.indexOf(column),
-				row: core.state().threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
+				row: connection.snapshot().state.threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
 			}),
 	};
-	const board = boardOn(core, ui);
+	const board = clientBoard(connection, ui);
 	const { run } = board;
-	// The core's messages land on the message line, and its questions and busy line show here too.
-	const uiRef = useRef(ui);
-	uiRef.current = ui;
+	// What the server says lands on the message line.
 	useEffect(() => {
-		const unsay = core.onSay(setMessage);
-		const detach = core.attach(() => uiRef.current);
+		const unsay = connection.onSay(setMessage);
+		const unclose = connection.onClose(() => setMessage('✗ The oo server stopped; the board shows the last it heard'));
 		return () => {
-			detach();
+			unclose();
 			unsay();
 		};
 	}, []);
 
 	/** Open the new-thread form on the filtered or highlighted project. */
 	const newThread = () => {
-		const project = core.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
+		const project = board.project(filter ?? selected?.project ?? '') ?? state.projects[0]!;
 		setOverlay({ kind: 'newThread', project });
 	};
 
 	/** Import from the filtered project, asking which one when there's no filter (and more than one). */
 	const startImport = () => {
-		const filtered = filter ? core.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
+		const filtered = filter ? board.project(filter) : state.projects.length === 1 ? state.projects[0] : undefined;
 		if (filtered) return openPicker(filtered);
 		setScreen({ kind: 'importProject' });
 	};
@@ -208,8 +209,7 @@ export function App({ core }: { core: BoardCore }) {
 				? ({ op: 'unblock', thread: thread.id } as const)
 				: ({ op: thread.blockedBy?.includes(target.id) ? 'unblock' : 'block', thread: thread.id, blocker: target.id } as const);
 		void run(async () => {
-			const response = await applyRequest(board.store, { ...request, id: '' });
-			setMessage(resultMessage(response));
+			setMessage(resultMessage(await board.request(request)));
 		}, 'blocking');
 	};
 	const pickingThread = picking ? state.threads.find(t => t.id === picking) : undefined;
@@ -226,6 +226,7 @@ export function App({ core }: { core: BoardCore }) {
 			setConfirm(null);
 			if (input === 'y') return confirm.yes();
 			if (input === 'n' && confirm.no) return confirm.no();
+			confirm.cancel?.();
 			return setMessage('Cancelled');
 		}
 		if (picking) {
@@ -239,7 +240,7 @@ export function App({ core }: { core: BoardCore }) {
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
 		if (search.key(input, key)) return;
-		if (input === 'q') return ask(`Quit?${jobsWarning(core.jobs())}`, exit);
+		if (input === 'q') return ask(`Quit?${jobsWarning(board.jobs())}`, exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {
@@ -272,7 +273,7 @@ export function App({ core }: { core: BoardCore }) {
 		}
 		if (input === 'N') return startImport();
 		if (input === 'r') {
-			const project = core.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+			const project = board.project(selected?.project ?? filter ?? '') ?? (state.projects.length === 1 ? state.projects[0] : undefined);
 			if (!project) return setMessage('⚠ Run whose commands? Highlight a thread, or p to filter to a project');
 			return setOverlay({ kind: 'run', target: runTarget(board, project, selected) });
 		}
@@ -296,7 +297,7 @@ export function App({ core }: { core: BoardCore }) {
 	const renderScreen = () => {
 		switch (shown.kind) {
 			case 'projects':
-				return <ProjectsView state={state} setState={core.setState} onClose={toBoard} />;
+				return <ProjectsView board={board} state={state} onClose={toBoard} />;
 			case 'details':
 				return (
 					<Details

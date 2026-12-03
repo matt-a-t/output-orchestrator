@@ -5,13 +5,12 @@ import { Box, Text, useInput } from 'ink';
 import { EDITING_HELP, FIELD_HELP, FieldText, formHelp } from '../fieldText.js';
 import { NEW_THREAD_LABELS, newThreadFields, newThreadForm, newThreadKey, type NewThreadField, type NewThreadForm } from '../newThreadForm.js';
 import { PRIORITY_COLORS, type Project } from '../state.js';
-import type { Board } from './board.js';
-import { submitNewThread } from './adding.js';
+import type { ClientBoard } from '../client/board.js';
 
 const LABEL_WIDTH = Math.max(...Object.values(NEW_THREAD_LABELS).map(l => l.length)) + 2;
 
 type Props = {
-	board: Board;
+	board: ClientBoard;
 	// The project it opens on.
 	project: Project;
 	// Whether it takes keys (not while the board is busy).
@@ -32,7 +31,7 @@ export function NewThread({ board, project: opening, active, onClose, initial }:
 			if ('problem' in next) return board.setMessage(`✗ ${next.problem}`);
 			if ('done' in next) {
 				onClose();
-				return next.done ? submitNewThread(board, next.done) : board.setMessage('Cancelled');
+				return next.done ? void board.command({ op: 'newThread', form: next.done }) : board.setMessage('Cancelled');
 			}
 			setForm(next);
 		},

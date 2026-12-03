@@ -13,7 +13,7 @@ export type RunTarget = { project: Project; thread?: Thread };
  * The highlighted thread's runs, if it has somewhere to run them (not before its worktree is made,
  * or while it's in IDEAS or archived); otherwise the project checkout's.
  */
-export function runTarget(board: Board, project: Project, thread: Thread | undefined): RunTarget {
+export function runTarget(board: Pick<Board, 'state'>, project: Project, thread: Thread | undefined): RunTarget {
 	return thread && thread.project === project.name && threadDir(board.state(), thread) ? { project, thread } : { project };
 }
 

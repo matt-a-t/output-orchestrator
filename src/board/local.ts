@@ -9,8 +9,7 @@ import { tryHook, type HookOptions } from '../hooks.js';
 import type { Project, ProjectHook, Thread } from '../state.js';
 import { forwardsPorts, noRepo } from '../threads.js';
 import { copyTranscript } from '../transcripts.js';
-import type { Binding } from './bindings.js';
-import { onThread, type Board, type Outcome } from './board.js';
+import { type Board, type Outcome } from './board.js';
 import type { Job } from './jobs.js';
 import { closeClaude, launchClaude } from './claude.js';
 import { createWorktree } from './worktree.js';
@@ -275,5 +274,3 @@ export function startPendingLocal(core: BoardCore): () => void {
 		}
 	});
 }
-
-export const localKeys: Binding[] = [{ key: 'o', run: onThread(toggleLocal), help: { section: 'Board', what: 'into / out of Local' } }];

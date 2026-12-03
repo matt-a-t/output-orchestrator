@@ -7,7 +7,7 @@ import { removeProject, saveProject } from './board/projects.js';
 import { connectServer } from './server/client.js';
 import type { Command } from './server/commands.js';
 import { SERVER_USAGE, serverCommand } from './server/command.js';
-import { listening, startServer } from './server/server.js';
+import { listening, startServer, type BoardServer } from './server/server.js';
 import { socketFile } from './server/protocol.js';
 import { COLORS, DEFAULT_CLOSE_IDLE_AFTER, isRepo, loadState, saveState } from './state.js';
 import { THREAD_USAGE, threadCommand } from './threadCommand.js';
@@ -179,24 +179,33 @@ if (cmd === 'project') {
 		process.exit(await attachBoard([process.execPath, ...process.execArgv, process.argv[1]!]));
 	}
 	if (await selectExistingBoard()) process.exit(0);
-	// Until the terminal board is a client of it, the two can't run at once: both would own state.json.
-	if (await listening(socketFile())) {
-		console.error('oo: an oo server is running; stop it (oo server stop) to open the board');
-		process.exit(1);
-	}
 	await renameCurrentWindow(BOARD_WINDOW);
 	await labelWindow(BOARD_WINDOW, BOARD_LABEL);
 	// Not just `oo`, so the keys don't depend on it being on tmux's PATH.
 	await bindBoardKeys([...OO_COMMAND, 'shell'].map(shellQuote).join(' '));
 	await enableTmuxMouse();
-	writeClaudeSettings();
-	writeOoSkill();
-	claimBoard();
-	const core = new BoardCore();
-	// `oo thread` reaches the board through its socket.
-	const server = await startServer(core);
-	await (await import('./boardMain.js')).runBoard(core);
-	await server.close();
-	// Stops the polls and loops, saving changes made in the last tick before quitting.
-	core.stop();
+	// The board is a client of the oo server: the running one, or else one run in this process while it's open.
+	let own: { core: BoardCore; server: BoardServer } | undefined;
+	if (!(await listening(socketFile()))) {
+		writeClaudeSettings();
+		writeOoSkill();
+		claimBoard();
+		const core = new BoardCore();
+		own = { core, server: await startServer(core) };
+	}
+	const connection = await connectServer();
+	if (!connection) {
+		console.error("oo: couldn't reach the oo server");
+		process.exit(1);
+	}
+	await connection.subscribe();
+	// After the first paint: the first statuses poll reads the whole events file.
+	if (own) setTimeout(() => own.core.start(), 50);
+	await (await import('./boardMain.js')).runBoard(connection);
+	connection.close();
+	if (own) {
+		await own.server.close();
+		// Stops the polls and loops, saving changes made in the last tick before quitting.
+		own.core.stop();
+	}
 }

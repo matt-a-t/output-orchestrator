@@ -17,10 +17,9 @@ import { blockers, inCheckout, merged, senderLabel, todoProgress, todoWindow, un
 import { contextUse, describeContext, shortDuration } from '../transcripts.js';
 import { TabBar } from '../tabBar.js';
 import { fitTabs } from '../viewerModel.js';
-import { onThread, type Board } from './board.js';
-import type { Binding } from './bindings.js';
+import type { ClientBoard } from '../client/board.js';
 import { claudeState, QUIZ_COLORS } from './card.js';
-import { fieldsOf, saveThreadFields, type ThreadFields } from './edit.js';
+import { fieldsOf, type ThreadFields } from './edit.js';
 import { resumeId, stalled } from './claude.js';
 import { Scroller } from './scrollList.js';
 import { threadWindowName } from '../tmux.js';
@@ -29,13 +28,6 @@ import { TodoRow } from './todoList.js';
 export const DETAIL_TABS = ['overview', 'plan', 'steps', 'messages', 'quiz', 'info'] as const;
 export type DetailTab = (typeof DETAIL_TABS)[number];
 
-// IDEAS and archived threads have details too.
-const opens = (tab: DetailTab) => onThread((board, thread) => board.openDetails(thread, tab), { hidden: true });
-export const detailsKeys: Binding[] = [
-	{ key: 'e', run: opens('overview'), help: { section: 'Board', what: "the thread's details, on its fields to edit" } },
-	{ key: 't', run: opens('steps'), help: { section: 'Board', what: "the thread's details, on its steps" } },
-	{ key: 'z', run: opens('quiz'), help: { section: 'Reviewing', what: "the thread's details, on its last pop quiz: your answers and how they were graded" } },
-];
 
 const FIELDS = ['title', 'ticket', 'project', 'color', 'priority', 'base'] as const;
 type Field = (typeof FIELDS)[number];
@@ -51,7 +43,7 @@ type Draft = ThreadFields;
 const draftOf = fieldsOf;
 
 type Props = {
-	board: Board;
+	board: ClientBoard;
 	state: State;
 	thread: Thread;
 	tab: DetailTab;
@@ -82,7 +74,8 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 
 	const save = () => {
 		setWorking('saving');
-		saveThreadFields(board, thread.id, changes ?? {})
+		board
+			.command({ op: 'edit', thread: thread.id, changes: changes ?? {} })
 			.then(({ ok, message }) => {
 				if (ok) setChanges(null);
 				setMessage(message);
@@ -98,8 +91,7 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 		editPlan(thread.plan, `#${thread.id} ${thread.title}`)
 			.then(plan => {
 				if (plan === thread.plan) return setMessage('Plan unchanged');
-				board.updateThread(thread.id, { plan });
-				setMessage(`Saved #${thread.id}'s plan`);
+				return board.request({ op: 'plan', thread: thread.id, plan }).then(reply => setMessage(reply.ok ? `Saved #${thread.id}'s plan` : `✗ ${reply.message}`));
 			})
 			.catch((err: unknown) => setMessage(`✗ ${errorMessage(err)}`))
 			.finally(() => setWorking(null));
@@ -241,7 +233,7 @@ export function Details({ board, state, thread, tab, setTab, merge, active, onCl
 }
 
 /** The editable fields, then what the thread's up to: where it is, its claude, ticket, PR and what it waits on. */
-function Overview({ board, state, thread: t, draft, field, edit, merge }: { board: Board; state: State; thread: Thread; draft: Draft; field: number; edit: Edit; merge: PrStatus | undefined }) {
+function Overview({ board, state, thread: t, draft, field, edit, merge }: { board: ClientBoard; state: State; thread: Thread; draft: Draft; field: number; edit: Edit; merge: PrStatus | undefined }) {
 	const project = state.projects.find(p => p.name === draft.project);
 	const value = (name: Field, focused: boolean) => {
 		const choice = (text: string, color?: string) => <Text color={color}>{focused ? `‹ ${text} ›` : text}</Text>;

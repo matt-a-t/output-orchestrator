@@ -6,13 +6,13 @@ import type { PrStatus } from '../prHost.js';
 import { mouse, type MouseEvent } from '../mouse.js';
 import { COLUMN_LABELS, type Column, type Thread } from '../state.js';
 import { threadWindowName } from '../tmux.js';
-import type { Board } from './board.js';
+import type { ClientBoard } from '../client/board.js';
 import { Card, cardHeight, cardLines, LIST_TOP, FOCUS_MIN, FOCUS_WEIGHT, LOCAL_BORDER_LINES, MIN_COLUMN_WIDTH, staleAge, rowLines as rowLinesOf } from './card.js';
 import { threadRunning } from '../commands.js';
 import { containerName, portsText } from '../container.js';
 import { blockers } from '../threads.js';
 import { cacheLeft, contextUse, shortDuration } from '../transcripts.js';
-import { openThread, resumeId, stalled } from './claude.js';
+import { resumeId, stalled } from './claude.js';
 import { useDoubleClick } from './doubleClick.js';
 import { jobProblem, type Job } from './jobs.js';
 import { ScrollBar } from './scrollList.js';
@@ -78,7 +78,7 @@ export function columnAt(widths: readonly number[], x: number): number | undefin
 }
 
 type Props = {
-	board: Board;
+	board: ClientBoard;
 	// The columns shown (COLUMNS, with IDEAS and ARCHIVED while I and A show them), and each one's threads with the filter applied.
 	shown: readonly Column[];
 	columns: Thread[][];
@@ -166,7 +166,7 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 		if (onPick) return onPick(thread);
 		const busy = jobProblem(board, thread);
 		if (busy) return board.setMessage(busy);
-		openThread(board, thread);
+		void board.command({ op: 'open', thread: thread.id });
 	};
 	const onMouseRef = useRef(onMouse);
 	onMouseRef.current = onMouse;

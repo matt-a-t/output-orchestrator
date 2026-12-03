@@ -1,25 +1,21 @@
 // A thread's pull request: opening it, keeping up with its merge status, and showing it.
 
 import { existsSync } from 'node:fs';
-import { EDITOR, parsePr, prText } from '../editor.js';
-import { errorMessage, resultMessage, unknownProject } from '../errors.js';
+import { errorMessage, unknownProject } from '../errors.js';
 import { currentRef, defaultBranch, isDirty, pushBranch, pushState, stackStart } from '../git.js';
-import { createPr, draftPr, findPr, mergePr, openPrInBrowser, prStatus, submitReview, withTicket, type ReviewComment, type ReviewEvent } from '../prHost.js';
+import { createPr, findPr, mergePr, prStatus, submitReview, type ReviewComment, type ReviewEvent } from '../prHost.js';
 import { runColumnHook } from '../hooks.js';
-import { popQuiz, type QuizOutcome } from '../quiz.js';
-import { showPr } from '../review.js';
+import type { QuizOutcome } from '../quiz.js';
 import { USER_SENDER, type Thread } from '../state.js';
 import { followUpPrompt } from '../threadCommand.js';
 import { threadWindowName } from '../tmux.js';
 import { contextUse, worthFreshStart } from '../transcripts.js';
 import { applyRequest, followUps, inCheckout, unblockedNote, unstackChildren, withDrafts } from '../threads.js';
-import { CLOSED, progressPopup, type ProgressPopup } from '../tmux.js';
-import type { Binding } from './bindings.js';
 import { closeClaude } from './claude.js';
-import { onThread, type Board, type Outcome } from './board.js';
+import { type Board, type Outcome } from './board.js';
 import { leaveLocalForDone, localProblem } from './local.js';
 import { wakeToHear } from './messages.js';
-import { createWorktree, inWorktree, syncWorktree } from './worktree.js';
+import { createWorktree, syncWorktree } from './worktree.js';
 
 /** How opening a PR says how it's going and gets its title and description (null: cancelled). */
 export type PrSteps = {
@@ -117,42 +113,6 @@ export async function openPr(board: Board, thread: Thread, steps: PrSteps): Prom
 	return { ok: true, message: ran ? `${opened}; ${ran}` : opened };
 }
 
-/**
- * The board's way: a pop quiz on the changes (which has to be passed, or overridden), then claude drafts the
- * PR in a popup and the user edits it there.
- */
-export async function openPrFromBoard(board: Board, thread: Thread) {
-	// Open from here until the PR is, so the board isn't left looking usable while it waits.
-	let progress: ProgressPopup | undefined;
-	const popup = () => (progress ??= progressPopup(' pull request ', EDITOR));
-	let quiz: QuizOutcome | null = null;
-	const result = await openPr(board, thread, {
-		status: text => popup().status(text),
-		describe: async (cwd, thread, base) => {
-			quiz = await popQuiz(popup(), cwd, thread, base);
-			// Kept whether or not the PR opens, so z can show how it went.
-			if (quiz?.result !== 'skipped' && quiz?.record) board.updateThread(thread.id, { quiz: quiz.record });
-			if (!quiz || quiz.result === 'failed') return null;
-			const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
-			const written = saved ?? (await popup().cancellable('claude is writing the PR description', signal => draftPr(cwd, thread, base, signal)));
-			if (written === CLOSED) return null;
-			if (written && !saved && popup().accepted()) return withTicket(written, thread.ticket);
-			const edited = await popup().edit(
-				written
-					? prText(withTicket(written, thread.ticket), thread.branch!)
-					: prText(
-							withTicket({ title: thread.title, body: thread.plan }, thread.ticket),
-							thread.branch!,
-							"claude couldn't write the PR description; this is from the thread.",
-						),
-			);
-			return edited === CLOSED ? null : parsePr(edited);
-		},
-		close: async () => void (await progress?.close()),
-	});
-	board.setMessage(quizMessage(resultMessage(result), quiz));
-}
-
 /** The status line after opening a PR from the board, with how its quiz went. */
 export function quizMessage(message: string, quiz: QuizOutcome | null): string {
 	if (!quiz) return message;
@@ -222,18 +182,6 @@ export async function checkPr(board: Board, thread: Thread) {
 
 const REVIEW_DONE: Record<string, string> = { approve: 'Approved', 'request-changes': 'Requested changes on', comment: 'Commented on' };
 
-/**
- * Show a PR in the viewer and do what was picked there: merge it (moving `thread`, if it's the
- * thread's, to Done) or submit a review. Returns whether anything was done.
- */
-export async function viewPr(board: Board, cwd: string, number: number, thread?: Thread): Promise<boolean> {
-	const picked = await showPr(cwd, number);
-	if (picked === 'closed') return false;
-	if (picked.action === 'review') await reviewPr(board, cwd, number, picked);
-	else await mergeThreadPr(board, cwd, number, thread);
-	return true;
-}
-
 /** What a PR review submits: approve, request changes or comment, with its text and comments on lines. */
 export type PrReview = { event: ReviewEvent; body: string; comments: ReviewComment[] };
 
@@ -254,24 +202,3 @@ export async function mergeThreadPr(board: Board, cwd: string, number: number, t
 	if (thread) await checkPr(board, thread);
 }
 
-/** v: view the thread's PR, to merge or review it. */
-export function viewThreadPr(board: Board, thread: Thread) {
-	const { pr } = thread;
-	if (!pr) return board.setMessage(`#${thread.id} has no PR`);
-	return inWorktree(board, thread, async cwd => void (await viewPr(board, cwd, pr.number, thread)), { git: true, label: `loading PR #${pr.number}` });
-}
-
-/** b: open the thread's PR in the browser. */
-export function browsePr(board: Board, thread: Thread) {
-	const { pr } = thread;
-	if (!pr) return board.setMessage(`#${thread.id} has no PR`);
-	return board.run(async () => {
-		await openPrInBrowser(pr);
-		board.setMessage(`Opened PR #${pr.number} in the browser`);
-	}, 'opening PR in the browser');
-}
-
-export const prKeys: Binding[] = [
-	{ key: 'v', run: onThread(viewThreadPr), help: { section: 'Reviewing', what: 'view the PR (m merges it)' } },
-	{ key: 'b', run: onThread(browsePr, { hidden: true }), help: { section: 'Reviewing', what: 'open the PR in your browser' } },
-];
