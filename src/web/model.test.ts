@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Snapshot } from '../core/core.js';
+import type { Thread } from '../state.js';
+import { badge, blockersOf, currentTodo, marks, nextLine, planLine, remoteUrl, threadsIn } from './model.js';
+
+const thread = (id: string, more: Partial<Thread> = {}): Thread => ({ id, title: `t${id}`, plan: '', project: 'p', column: 'active', createdAt: '', updatedAt: '', ...more });
+
+function snapshot(threads: Thread[], more: Partial<Snapshot> = {}): Snapshot {
+	return {
+		state: { version: 1, projects: [], threads },
+		statuses: {},
+		liveWindows: new Set(),
+		runs: new Map(),
+		unreviewed: new Set(),
+		merge: {},
+		jobs: new Map(),
+		ports: new Map(),
+		remotes: {},
+		...more,
+	};
+}
+
+test("a card's badge: its open claude's status, else whether it can be resumed, or woken after stopping mid-work", () => {
+	const t = thread('1', { sessionId: 's' });
+	assert.equal(badge(snapshot([t], { liveWindows: new Set(['oo-1']), statuses: { '1': 'working' } }), t).mark, '●');
+	assert.equal(badge(snapshot([t], { liveWindows: new Set(['oo-1']), statuses: { '1': 'waiting' } }), t).tone, 'waiting');
+	assert.equal(badge(snapshot([t], { liveWindows: new Set(['oo-1']) }), t).meaning, 'open, no activity yet');
+	assert.equal(badge(snapshot([t], { statuses: { '1': 'stopped' } }), t).meaning, 'closed, resumable');
+	assert.equal(badge(snapshot([t], { statuses: { '1': 'interrupted' } }), t).tone, 'alert');
+	assert.equal(badge(snapshot([thread('2')]), thread('2')).mark, '');
+});
+
+test("a card's marks: review, blockers, conflicts, messages, its job and Local", () => {
+	const blocker = thread('2');
+	const t = thread('1', { local: true, blockedBy: ['2', '3'], inbox: [{ from: '2', text: 'hi', ts: '', delivered: false }], priority: 'high' });
+	const done = thread('3', { column: 'done' });
+	const s = snapshot([t, blocker, done], {
+		unreviewed: new Set(['1']),
+		merge: { '1': { state: 'OPEN', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } },
+		jobs: new Map([['1', { label: 'waking', kind: 'wake' }]]),
+	});
+	assert.deepEqual(
+		marks(s, t).map(m => m.text),
+		['▲', 'LOCAL', '⟳ waking', '±', '⧗1', '⚡', '✎1'],
+	);
+	// Its changes aren't flagged while claude's still making them.
+	const working = { ...s, liveWindows: new Set(['oo-1']), statuses: { '1': 'working' as const } };
+	assert.ok(!marks(working, t).some(m => m.text === '±'));
+	assert.deepEqual(blockersOf([t, blocker, done], t), [blocker]);
+});
+
+test("a card's second line: checkpoints done and the current one, or the plan's first line", () => {
+	const todos = [
+		{ subject: 'One', status: 'done' as const },
+		{ subject: 'Two', status: 'pending' as const },
+		{ subject: 'Three', status: 'review' as const },
+	];
+	// The one waiting for review comes before the one to do next.
+	assert.equal(nextLine(thread('1', { todos })), '1/3 ● Three');
+	assert.equal(currentTodo([{ subject: 'a', status: 'done' }, { subject: 'b', status: 'pending', afterMerge: true }]), -1);
+	assert.equal(nextLine(thread('1', { plan: '# Phase 3\n\nThe rest' })), 'Phase 3');
+	assert.equal(planLine('\n\n## \n  Text  '), 'Text');
+});
+
+test('the threads of a column, of one project if picked, in board order', () => {
+	const threads = [thread('1'), thread('2', { project: 'q' }), thread('3', { column: 'pr' }), thread('4')];
+	assert.deepEqual(
+		threadsIn(snapshot(threads), 'active', null).map(t => t.id),
+		['1', '2', '4'],
+	);
+	assert.deepEqual(
+		threadsIn(snapshot(threads), 'active', 'q').map(t => t.id),
+		['2'],
+	);
+});
+
+test('the Remote Control link, from the id Claude Code keeps', () => {
+	assert.equal(remoteUrl(undefined), undefined);
+	assert.equal(remoteUrl('session_abc'), 'https://claude.ai/code/session_abc');
+	assert.equal(remoteUrl('cse_abc'), 'https://claude.ai/code/session_abc');
+});

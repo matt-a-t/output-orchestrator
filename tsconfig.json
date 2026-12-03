@@ -12,5 +12,5 @@
     "esModuleInterop": true
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/testHelpers.ts"]
+  "exclude": ["src/**/*.test.ts", "src/testHelpers.ts", "src/web"]
 }
