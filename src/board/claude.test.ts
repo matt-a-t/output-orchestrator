@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
-import { fakeBoard, fixture } from '../testHelpers.js';
+import { test, type TestContext } from 'node:test';
+import { fakeBoard, fakeCommand, fixture } from '../testHelpers.js';
 import { threadWindowName } from '../tmux.js';
-import { coldResume, wake, wakeStalled } from './claude.js';
+import { coldResume, wake, wakeStalled, wakeThread } from './claude.js';
 
 const HOUR = 60 * 60_000;
 
@@ -70,4 +70,52 @@ test('W leaves out threads with a job running', async () => {
 	assert.equal(board.messages.at(-1), '✗ Unknown project "gone"');
 	finish();
 	await job;
+});
+
+/**
+ * A thread whose claude was active elsewhere just now, a tmux with no windows open, and a board that answers
+ * "resume anyway?" with `answer`: once the relaunch has opened the window, tmux lists it and claude's SessionStart comes.
+ */
+function activeElsewhere(t: TestContext, answer: (yes: () => unknown) => void) {
+	const { dir, state } = fixture([{ branch: 'oo/t', sessionId: 's1' }]);
+	const transcriptPath = join(dir, 's1.jsonl');
+	writeFileSync(transcriptPath, '{}\n');
+	const thread = { ...state.threads[0]!, cwd: dir, transcriptPath };
+	const answers = {
+		'list-windows': { stdout: '' },
+		'new-window': {},
+		'set-option': {},
+		'show-options': { stdout: '' },
+		'list-panes': { stdout: '%1\t' },
+		'load-buffer': {},
+		'paste-buffer': {},
+		'send-keys': {},
+	};
+	const tmux = fakeCommand(t, 'tmux', answers);
+	const sessionStarts = new Map<string, number>();
+	const board = fakeBoard(state, {
+		sessionStarts,
+		ask: (question, yes) => void (board.messages.push(question), answer(yes)),
+		refreshWindows: async () => {
+			if (!tmux.calls().some(c => c[0] === 'new-window')) return;
+			tmux.answer({ ...answers, 'list-windows': { stdout: threadWindowName(thread.id) } });
+			sessionStarts.set(thread.id, 1);
+		},
+	});
+	return { board, thread, tmux };
+}
+
+test('a wake that asks to resume anyway pastes the prompt once answered y', async t => {
+	const { board, thread, tmux } = activeElsewhere(t, yes => void yes());
+	assert.equal(await wakeThread(board, thread, 'hello'), true);
+	assert.match(board.messages[0]!, /was active elsewhere.*resume anyway\?/);
+	const commands = tmux.calls().map(c => c[0]);
+	assert.ok(commands.indexOf('new-window') < commands.indexOf('paste-buffer'));
+	assert.equal(board.messages.at(-1), 'Woke #1');
+});
+
+test('a wake whose "resume anyway" goes unanswered gives up without waiting', async t => {
+	const { board, thread, tmux } = activeElsewhere(t, () => {});
+	assert.equal(await wakeThread(board, thread, 'hello'), false);
+	assert.ok(!tmux.calls().some(c => c[0] === 'new-window' || c[0] === 'paste-buffer'));
 });
