@@ -103,3 +103,28 @@ test("a request's change reaches the peer before its reply, and shutdown is hand
 	hub.close();
 	assert.equal(fake.closed, true);
 });
+
+test("a peer's open question is declined once it's dropped, so its command finishes without doing it", async () => {
+	const { core, hub } = hubOn();
+	core.updateThread('1', { column: 'polish', title: 'the thread' });
+	const fake = fakePeer();
+	const client = hub.attach(fake.peer);
+	client.receive({ type: 'hello', can: ['ask'] });
+	client.receive({ type: 'request', id: 'r1', request: { op: 'finish', thread: '1' } });
+	await fake.next(m => m.type === 'ask');
+	client.drop();
+	const reply = await fake.next(m => m.type === 'reply');
+	assert.deepEqual(reply.type === 'reply' && [reply.response.ok, reply.response.message], [true, 'Cancelled']);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+});
+
+test("a peer that declared nothing has its questions declined without being sent them", async () => {
+	const { core, hub } = hubOn();
+	core.updateThread('1', { column: 'polish', title: 'the thread' });
+	const fake = fakePeer();
+	const client = hub.attach(fake.peer);
+	client.receive({ type: 'request', id: 'r1', request: { op: 'finish', thread: '1' } });
+	const reply = await fake.next(m => m.type === 'reply');
+	assert.deepEqual(reply.type === 'reply' && reply.response.message, 'Cancelled');
+	assert.ok(!fake.received.some(m => m.type === 'ask'));
+});

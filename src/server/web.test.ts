@@ -183,6 +183,48 @@ test('over the WebSocket a client gets hello, the snapshot, a patch, and a reply
 	assert.equal(again.type === 'reply' && again.response.ok, true);
 });
 
+test('over the WebSocket a command asks its question and waits for the answer', async () => {
+	const { core, port, token } = await served();
+	core.updateThread('1', { column: 'polish', title: 'the thread' });
+	const client = socket(`ws://127.0.0.1:${port}/ws`, { Cookie: `oo_token=${token}` });
+	assert.equal(await client.opened, 101);
+	client.send({ type: 'hello', can: ['ask'] });
+	client.send({ type: 'request', id: 'r1', request: { op: 'finish', thread: '1' } });
+	const ask = await client.next(m => m.type === 'ask');
+	assert.ok(ask.type === 'ask');
+	assert.deepEqual([ask.id, ask.question], ['r1', 'Move #1 the thread to Done?']);
+	// Still waiting for the answer.
+	assert.equal(core.state().threads[0]!.column, 'polish');
+	client.send({ type: 'answer', id: 'r1', askId: ask.askId, answer: 'y' });
+	const reply = await client.next(m => m.type === 'reply' && m.id === 'r1');
+	assert.equal(reply.type === 'reply' && reply.response.ok, true);
+	assert.equal(core.state().threads[0]!.column, 'done');
+});
+
+test('a WebSocket that goes mid-question has it declined, and the command finishes without doing it', async () => {
+	const { core, port, token } = await served();
+	core.updateThread('1', { column: 'polish', title: 'the thread' });
+	const ws = `ws://127.0.0.1:${port}/ws`;
+	const client = socket(ws, { Cookie: `oo_token=${token}` });
+	assert.equal(await client.opened, 101);
+	client.send({ type: 'hello', can: ['ask'] });
+	client.send({ type: 'request', id: 'r1', request: { op: 'finish', thread: '1' } });
+	await client.next(m => m.type === 'ask');
+	client.ws.terminate();
+
+	// The thread isn't left held by the command: another client is asked the same question, and its yes does it.
+	const other = socket(ws, { Cookie: `oo_token=${token}` });
+	assert.equal(await other.opened, 101);
+	other.send({ type: 'hello', can: ['ask'] });
+	other.send({ type: 'request', id: 'r2', request: { op: 'finish', thread: '1' } });
+	const ask = await other.next(m => m.type === 'ask');
+	assert.equal(core.state().threads[0]!.column, 'polish');
+	assert.ok(ask.type === 'ask');
+	other.send({ type: 'answer', id: 'r2', askId: ask.askId, answer: 'y' });
+	await other.next(m => m.type === 'reply');
+	assert.equal(core.state().threads[0]!.column, 'done');
+});
+
 test('a port already taken fails the start', async () => {
 	const { port } = await served();
 	const { dir } = fixture([]);
