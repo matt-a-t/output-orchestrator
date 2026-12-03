@@ -51,6 +51,11 @@ board. `?` on the board lists every key, and so does [KEYS.md](KEYS.md).
 inside tmux, it opens the board in the current window, or jumps to the board if it's already
 running.
 
+The board's work (watching claudes, polling PRs, closing idle claudes, delivering messages) runs in the oo
+server, in a window of its own (`oo-server`) that `oo` starts when it isn't running. Quitting the board with `q`
+leaves the server running, so all that carries on until you open the board again; `Q` stops it too.
+`oo server stop` and `oo server restart` stop and restart it from a shell, and an open board reconnects by itself.
+
 ## How it works
 
 ### Threads and columns
@@ -579,13 +584,14 @@ npm link            # puts this checkout's `oo` on your PATH
 ```
 
 `npm run dev` runs from source with tsx, `npm test` runs the tests, and `npm run typecheck` checks
-types. After changing code, `rm -rf dist && npm run build` and restart the board (`q`, then `oo`):
-the running board keeps the code it started with, while claude hooks pick up the new build
-straight away. [PLAN.md](PLAN.md) has the design and milestones.
+types. After changing code, `npm run clean-build` and `oo server restart`: the running server keeps
+the code it started with, while claude hooks and `oo thread` pick up the new build straight away. An open
+board reconnects to the new server but warns that it runs another build until you quit it (`q`) and run `oo`. [PLAN.md](PLAN.md) has the design and milestones.
 
 The board's runtime (the state, the polls and the loops that act on them) is `BoardCore` in `src/core/`,
-with no React or Ink in it. The terminal board in `src/app.tsx` is one client of it, reading its snapshot
-and running actions with its own UI, so a different client could show the same board.
+with no React or Ink in it, run by `oo server` and served on a Unix socket (`src/server/`). The terminal
+board in `src/app.tsx` is one client of it, reading its snapshot and sending it commands, so a different
+client could show the same board.
 
 To release: `npm version patch` (or `minor`), then `git push --follow-tags`. Pushing the tag runs
 the [publish workflow](.github/workflows/publish.yml), which tests the build and publishes it to npm

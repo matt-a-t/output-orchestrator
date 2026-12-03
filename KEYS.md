@@ -31,8 +31,8 @@ tables here list every bound key, so keep the two in step.
 | `r` | run one of the project's commands (dev server, tests, migrations…) in a new terminal window (see below) |
 | `P` | projects (their hooks, commands, wake prompt and when idle claudes close) |
 | `?` | all keys, and a Legend tab (`h`/`l`) on what the cards' marks mean |
-| `q` | quit, leaving thread windows open |
-| `Q` | quit, closing every thread window (claude resumes next time) and stopping every run (`r`) |
+| `q` | quit the board, leaving the oo server (and the thread windows) running; `oo` opens it again |
+| `Q` | quit, stopping the oo server, closing every thread window (claude resumes next time) and stopping every run (`r`) |
 
 The mouse works too: click a card to select it, double-click to open it, scroll to move.
 

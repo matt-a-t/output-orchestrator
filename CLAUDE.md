@@ -7,8 +7,10 @@ checks its branch out here, but nothing rebuilds unless the project's hooks do i
 
 1. `npm run clean-build` (a good enter local and leave local hook). tsc never deletes
    output, so a clean build drops stale files from renamed or removed modules.
-2. Quit the board (`q`) and run `oo` again. The running board keeps the code it started with.
-   Claude's hooks run `dist/hook.js` fresh on every event, so they're up to date as soon as the build is.
+2. `oo server restart`. The running server keeps the code it started with; an open board reconnects to the
+   new one by itself, but keeps its own code (it warns that the builds differ), so quit it (`q`) and run `oo`
+   again to get the new client too. Claude's hooks and `oo thread` run `dist/` fresh every time, so they're up
+   to date as soon as the build is.
 
 Leaving Local puts the checkout back on main, so rebuild and restart again to get that version back.
 
@@ -26,11 +28,23 @@ merge, jobs), and `start()`/`stop()` for every poll and loop. The polls (`core/p
 them (requests, idle close, message delivery, fresh starts, pending Local in `board/`) are `start*(core)` functions
 that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
 
-Clients read a `snapshot()` and `subscribe` to changes; the terminal board does it with `board/useCore.ts`, and
-app.tsx keeps only cursor, filter, search, screens, message and busy. The actions in `board/` take a `Board`: the core's data plus
-the `BoardUi` of whichever client runs them (`boardOn`). The core's loops use the core's own `ui`, which sends
-messages to every client (`say`/`onSay`) and hands questions and the busy line to the attached client
-(`attach`). Keep React and Ink out of `src/core/` and the `start*` functions: a server process will run them without
+The core runs in `oo server` (`src/server/`), in its own tmux window (`oo-server`), which `oo` starts when none
+is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`):
+they subscribe to the snapshot (sent whole, then patched by key) and send requests: `oo thread`'s ops (`Request`,
+requests.ts) and the board keys' commands (`Command`, `server/commands.ts`). A command runs one of the actions in
+`board/` on a `Board` made for that request: its messages and busy line go back to that client as progress, and a
+question it asks (`ask`) ends the command with `needs`; the client asks the user and sends the command again with
+the answer in `context.answers`, keyed by the question. The core's own loops have nobody to ask, so their
+questions are declined with a `say`. `oo thread` falls back to `requests.jsonl` when it can't reach the socket
+(from a container), and writes `state.json` itself when no server runs.
+
+The terminal board (`app.tsx`) is a client (`client/board.ts`, `ServerConnection` in `server/client.ts`): it reads
+the snapshot with `board/useCore.ts` and keeps only cursor, filter, search, screens, message and busy. Its keys
+(`board/bindings.ts`) send commands, except the ones whose popups and editors open in the client's own tmux
+(`client/flows.ts`: diffs, the commit and PR forms, comments, the PR viewer), which send what they gave once
+they close. `q` quits only the client; `Q` stops the server too. When the server goes away the board waits for it
+and reconnects, and it warns when the server runs another build (`buildId`). Keep React and Ink out of
+`src/core/`, `src/server/` and the `start*` functions (`core/imports.test.ts` checks): the server runs them without
 a terminal.
 
 ## Containers

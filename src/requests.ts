@@ -120,7 +120,7 @@ const isAnyRequest = (r: any) => typeof r.id === 'string' && typeof r.op === 'st
 const isResponse = (r: any) => typeof r.id === 'string' && typeof r.ok === 'boolean';
 
 /** What the board says to a request from a CLI built after it started. */
-export const unknownOp = (op: string) => `The running board doesn't know \`oo thread ${op}\`; restart it (q, then oo) to pick up the new version`;
+export const unknownOp = (op: string) => `The running board doesn't know \`oo thread ${op}\`; restart it (oo server restart) to pick up the new version`;
 
 /**
  * The board's side: new requests since the last read. One it doesn't know (from a CLI built after the
