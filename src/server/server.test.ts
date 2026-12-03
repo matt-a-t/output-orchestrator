@@ -7,7 +7,9 @@ import { sendRequest } from '../requests.js';
 import { loadState } from '../state.js';
 import { fakeTmux, fixture, git, gitFixture } from '../testHelpers.js';
 import { connectServer, type ServerConnection } from './client.js';
-import { applyPatch, diffSnapshot, fromWire, socketFile, toWire } from './protocol.js';
+import { Asker } from './asker.js';
+import { performCommand } from './commands.js';
+import { applyPatch, diffSnapshot, fromWire, socketFile, toWire, type ServerMessage } from './protocol.js';
 import { startServer } from './server.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -154,24 +156,46 @@ test('requests waiting when the server goes are answered, not left to time out',
 	assert.match(response.message, /closed before answering/);
 });
 
-test('a command that asks first stops at its question, and runs once sent again with the answer', async () => {
+test('a command asks its questions over the live channel and waits for the answer, asking each once', async () => {
 	const { dir, core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
 	const connection = await client(dir);
-	const asked = await connection.request({ op: 'finish', thread: '1' });
-	assert.equal(asked.ok, false);
-	assert.deepEqual(asked.needs, { question: 'Move #1 the thread to Done?', no: false });
-	assert.equal(core.state().threads[0]!.column, 'polish');
-
-	const declined = await connection.request({ op: 'finish', thread: '1' }, { context: { answers: { [asked.needs!.question]: 'n' } } });
-	assert.equal(declined.message, 'Cancelled');
-	assert.equal(core.state().threads[0]!.column, 'polish');
-
-	// The client's way: ask, and send it again with the answer.
+	connection.declare(['ask']);
 	const questions: string[] = [];
-	const reply = await connection.command({ op: 'finish', thread: '1' }, { ask: async needs => (questions.push(needs.question), 'y') });
+	const answering = (answer: 'y' | 'n' | null) => ({ timeoutMs: null, onAsk: async (question: string) => (questions.push(question), answer) });
+
+	const declined = await connection.request({ op: 'finish', thread: '1' }, answering('n'));
+	assert.deepEqual([declined.ok, declined.message], [true, 'Cancelled']);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+
+	const reply = await connection.request({ op: 'finish', thread: '1' }, answering('y'));
 	assert.equal(reply.ok, true, reply.message);
-	assert.deepEqual(questions, ['Move #1 the thread to Done?']);
+	assert.deepEqual(questions, ['Move #1 the thread to Done?', 'Move #1 the thread to Done?']);
 	assert.equal(core.state().threads[0]!.column, 'done');
+});
+
+test("a client that can't ask (oo thread) has its questions declined without being sent them", async () => {
+	const { dir, core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
+	const connection = await client(dir);
+	let asked = false;
+	const reply = await connection.request({ op: 'finish', thread: '1' }, { onAsk: async () => ((asked = true), 'y') });
+	assert.deepEqual([reply.ok, reply.message, asked], [true, 'Cancelled', false]);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+});
+
+test('a question still open when its client goes is declined, and the command finishes without doing it', async () => {
+	const { core } = await served([{ id: '1', column: 'polish', cwd: '/work/one', title: 'the thread' }]);
+	const sent: ServerMessage[] = [];
+	const asker = new Asker('r1', message => sent.push(message), () => ['ask']);
+	const reply = performCommand(core, { op: 'finish', thread: '1' }, {}, () => {}, asker);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(sent.map(m => m.type), ['ask']);
+	// The client went (server.ts closes its requests' askers).
+	asker.close();
+	assert.deepEqual(await reply, { ok: true, message: 'Cancelled' });
+	assert.equal(core.state().threads[0]!.column, 'polish');
+	// And one asked after is declined at once.
+	assert.equal(await asker.ask('Again?', false), null);
+	assert.equal(sent.length, 1);
 });
 
 test("a command's reply waits for what it runs, says where to look, and its busy line comes as progress", async () => {

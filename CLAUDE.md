@@ -33,9 +33,10 @@ is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON ove
 they subscribe to the snapshot (sent whole, then patched by key) and send requests: `oo thread`'s ops (`Request`,
 requests.ts) and the board keys' commands (`Command`, `server/commands.ts`). A command runs one of the actions in
 `board/` on a `Board` made for that request: its messages and busy line go back to that client as progress, and a
-question it asks (`ask`) ends the command with `needs`; the client asks the user and sends the command again with
-the answer in `context.answers`, keyed by the question. The core's own loops have nobody to ask, so their
-questions are declined with a `say`. `oo thread` falls back to `requests.jsonl` when it can't reach the socket
+question it asks (`ask`) goes to that client over the request's live channel (`server/asker.ts`), the command
+waiting until it's answered. A client declares what it can show (`hello`'s `can`); questions it can't, and those
+still open when it disconnects, are declined. The core's own loops have nobody to ask, so their questions are
+declined with a `say`. `oo thread` falls back to `requests.jsonl` when it can't reach the socket
 (from a container), and writes `state.json` itself when no server runs.
 
 The terminal board (`app.tsx`) is a client (`client/board.ts`, `ServerConnection` in `server/client.ts`): it reads

@@ -3,6 +3,10 @@
 //
 // A client may send requests and get a reply to each, and may subscribe to the board: it's then sent the whole
 // snapshot once, a patch after each change, and everything the core says.
+//
+// A command that asks the user something keeps running while it waits: the server sends the question (`ask`,
+// tagged with the request's id and its own askId) and the client sends back its `answer`. A client says what
+// it can show with its `hello`; questions it can't show, and those still open when it goes, are declined.
 
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,10 +32,16 @@ export type ServerRequest = DistributiveOmit<Request, 'id'> | Command | { op: 's
 /** The answer to a request: a Response, with what a command adds (see CommandReply). */
 export type Reply = Response & Partial<Omit<CommandReply, 'ok' | 'message'>>;
 
+/** What a client can show its user: y/n questions. One that declares nothing has every question declined. */
+export type Capability = 'ask';
+
 export type ClientMessage =
+	| { type: 'hello'; can: Capability[] }
 	| { type: 'subscribe' }
-	// `context`: what the client shows and its answers so far, for a command (see CommandContext).
-	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext };
+	// `context`: what the client shows, for a command (see CommandContext).
+	| { type: 'request'; id: string; request: ServerRequest; context?: CommandContext }
+	// To the request's question askId: y, n, or null for declined.
+	| { type: 'answer'; id: string; askId: string; answer: 'y' | 'n' | null };
 
 /** How a command is going, before its reply: its busy line (null once it's done) or a message. */
 export type Progress = { busy?: string | null; message?: string };
@@ -43,6 +53,8 @@ export type ServerMessage =
 	| { type: 'patch'; patch: SnapshotPatch }
 	| { type: 'say'; message: string }
 	| ({ type: 'progress'; id: string } & Progress)
+	// A question the request asks, waiting for the client's answer. `no`: n does something too (else it's y or not).
+	| { type: 'ask'; id: string; askId: string; question: string; no: boolean }
 	| { type: 'reply'; id: string; response: Reply };
 
 /** The snapshot as JSON carries it: its Sets and Maps as arrays. */

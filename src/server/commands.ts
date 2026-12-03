@@ -1,7 +1,7 @@
 // What the board's keys and screens do, as commands a client sends the server (see protocol.ts). Each runs the
 // same action as the terminal board's key, on a board made for the one request: its messages and busy line go
-// back to the client that sent it, and its questions come back as `needs`, for the client to ask and send again
-// with the answer (see answers). The popups (diffs, the commit and PR forms, the editor) are the client's: it
+// back to the client that sent it, and its questions are asked over the request's live channel (Asker), the
+// command waiting for the answer. The popups (diffs, the commit and PR forms, the editor) are the client's: it
 // sends what they gave, e.g. `approve` with the commit message written.
 
 import type { BoardCore } from '../core/core.js';
@@ -21,6 +21,7 @@ import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
 import type { QuizRecord } from '../quiz.js';
 import { forwardedMoveProblem, moveProblem } from '../threads.js';
+import type { Asker } from './asker.js';
 import type { Progress } from './protocol.js';
 
 export type Command =
@@ -91,34 +92,32 @@ export const isCommand = (request: { op: string }): request is Command => (COMMA
 /** prPrepare's data: where the PR is opened from, and what to describe it against (none if it has a PR already). */
 export type PrPrepared = { cwd: string; branch: string; against?: string; existing?: number };
 
-/** What the client has on the board, and its answers to the command's questions so far, by question. */
+/** What the client has on the board. */
 export type CommandContext = {
 	/** The threads the client shows (its filter applied), for W; all of them if not given. */
 	shown?: string[];
 	/** The columns the client shows (IDEAS, ARCHIVED), for where a thread moved out of sight is said to be. */
 	columns?: Column[];
-	/** y or n to each question asked so far (see Needs), keyed by the question. */
-	answers?: Record<string, 'y' | 'n'>;
 };
-
-/** A question the command stopped at: ask it, and send the command again with its answer. `no`: n does something too. */
-export type Needs = { question: string; no: boolean };
 
 /** Where the client should look once the command is done: the end of a column. */
 export type Show = { column: Column };
 
-export type CommandReply = { ok: boolean; message: string; needs?: Needs; show?: Show; data?: unknown };
+export type CommandReply = { ok: boolean; message: string; show?: Show; data?: unknown };
 
-/** Run `command` for a client, telling it how it goes (`progress`) until the reply, and the core's clients after. */
+/**
+ * Run `command` for a client, telling it how it goes (`progress`) and asking it its questions (`asker`) until the
+ * reply, and the core's clients after.
+ */
 export async function performCommand(
 	core: BoardCore,
 	command: Command,
 	context: CommandContext,
 	progress: (update: Progress) => void,
+	asker: Pick<Asker, 'ask'>,
 ): Promise<CommandReply> {
 	let done = false;
 	let message = '';
-	let needs: Needs | undefined;
 	let show: Show | undefined;
 	const pending = new Set<Promise<unknown>>();
 	const track = (value: unknown) => {
@@ -136,12 +135,19 @@ export async function performCommand(
 		setBusy: label => {
 			if (!done) progress({ busy: label });
 		},
+		// Waited for like the rest of the command, and what the answer runs with it.
 		ask: (question, yes, no) => {
-			const answer = context.answers?.[question];
-			if (answer === 'y') return void track(yes());
-			if (answer === 'n') return void (no ? track(no()) : ui.setMessage('Cancelled'));
-			if (!done) needs ??= { question, no: !!no };
-			else core.say(`⚠ ${question} — asked after the command was answered, so not done`);
+			if (done) return core.say(`⚠ ${question} — asked after the command was answered, so not done`);
+			track(
+				asker
+					.ask(question, !!no)
+					.then(answer => {
+						if (answer === 'y') return yes();
+						if (answer === 'n' && no) return no();
+						ui.setMessage('Cancelled');
+					})
+					.catch(err => ui.setMessage(`✗ ${errorMessage(err)}`)),
+			);
 		},
 		shown: () => {
 			const threads = core.state().threads;
@@ -167,8 +173,7 @@ export async function performCommand(
 		done = true;
 		progress({ busy: null });
 	}
-	const ok = !needs && !message.startsWith('✗');
-	return { ok, message: needs ? needs.question : message, ...(needs && { needs }), ...(show && { show }), ...(data !== undefined && { data }) };
+	return { ok: !message.startsWith('✗'), message, ...(show && { show }), ...(data !== undefined && { data }) };
 }
 
 /** The thread with `id`, or a message saying there's none. */
