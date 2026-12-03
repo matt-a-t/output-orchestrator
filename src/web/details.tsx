@@ -101,6 +101,9 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 	const toReview = snapshot.unreviewed.has(t.id) || todos.some(x => x.status === 'review');
 	const finished = t.column === 'done' || t.column === 'archived';
 	const busy = snapshot.jobs.has(t.id);
+	const merge = snapshot.merge[t.id];
+	// Ready by GitHub's reckoning (checks passed, approved where that's required).
+	const mergeable = merge?.state === 'OPEN' && merge.mergeable === 'MERGEABLE' && merge.mergeStateStatus === 'CLEAN';
 	const send = (request: Parameters<Run>[0]) => () => void run(request);
 	return (
 		<section class="actions" aria-label="Actions">
@@ -120,10 +123,36 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 					‹ {COLUMN_NAMES[left]}
 				</button>
 			)}
-			{right && (
-				<button disabled={busy} onClick={send(right === 'pr' ? { op: 'openPr', thread: t.id } : { op: 'moveColumn', thread: t.id, delta: 1 })}>
-					{right === 'pr' ? 'Open the PR ›' : `${COLUMN_NAMES[right]} ›`}
+			{right && right !== 'pr' && (
+				<button disabled={busy} onClick={send({ op: 'moveColumn', thread: t.id, delta: 1 })}>
+					{COLUMN_NAMES[right]} ›
 				</button>
+			)}
+			{right === 'pr' && (
+				<>
+					<button class="primary" disabled={busy} onClick={send({ op: 'openPr', thread: t.id })} title="The pop quiz, then the PR's description to edit">
+						{t.pr ? 'Push to the PR ›' : 'Open the PR ›'}
+					</button>
+					{!t.pr && (
+						<button disabled={busy} onClick={send({ op: 'openPr', thread: t.id, skipQuiz: true })} title="With the saved or claude's description, unedited">
+							Open it without the quiz
+						</button>
+					)}
+				</>
+			)}
+			{t.column === 'pr' && t.pr && (
+				<>
+					<button disabled={busy} onClick={send({ op: 'openPr', thread: t.id })} title="Push the branch to its PR">
+						Push
+					</button>
+					<button
+						class={mergeable ? 'primary' : ''}
+						disabled={busy || merge?.mergeable === 'CONFLICTING'}
+						onClick={() => confirm(`Merge PR #${t.pr!.number}, ${t.title}?`) && void run({ op: 'merge', thread: t.id })}
+					>
+						Merge
+					</button>
+				</>
 			)}
 			{!finished && t.column !== 'ideas' && (
 				<button disabled={busy} onClick={send({ op: 'toggleLocal', thread: t.id })}>

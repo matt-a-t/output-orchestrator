@@ -161,3 +161,29 @@ test('approving a step from the page: the commit form comes to the page, and the
 	assert.equal((await git(project, 'log', '-1', '--format=%s')).stdout, 'Add the file, edited on the phone');
 	assert.equal(core.state().threads[0]!.todos![0]!.status, 'done');
 });
+
+test("opening a PR from the page without the quiz asks it first, and saying no opens nothing", async t => {
+	fakeTmux(t);
+	const { dir, project, origin } = await gitFixture([]);
+	await git(project, 'checkout', '-q', '-b', 'work');
+	const home = join(dir, 'home');
+	mkdirSync(home);
+	const core = new BoardCore(dir, { home });
+	core.setState(s => ({
+		...s,
+		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'polish', cwd: project, branch: 'work', createdAt: '', updatedAt: '' }],
+	}));
+	const hub = startHub(core, { build: 'b1' });
+	const web = await startWeb(hub, { port: 0, token: () => 'tok', staticDir: dir });
+	cleanups.push(() => core.stop(), () => hub.close(), () => web.close());
+	const { ui, asked } = channel('n');
+	const connection = new Connection({ ...ui, can: ['ask', 'edit'] }, `ws://127.0.0.1:${web.port}/ws?token=tok`);
+	cleanups.push(() => connection.close());
+	connection.connect();
+	await until(connection, () => connection.state === 'open');
+
+	await connection.request({ op: 'openPr', thread: '1', skipQuiz: true });
+	assert.deepEqual(asked, ["Open #1's PR without the pop quiz, with claude's description?"]);
+	assert.equal(core.state().threads[0]!.column, 'polish');
+	assert.equal((await git(origin, 'branch', '--list', 'work')).stdout, '');
+});
