@@ -6,7 +6,7 @@ import type { Thread } from './state.js';
 
 /** A graded quiz as it's kept on the thread, for z to show again. */
 export type QuizRecord = NonNullable<Thread['quiz']>;
-import { parseAnswerReply, parseResultsReply, QUIZ_FORM, score, type QuizFormInput } from './popupForms.js';
+import { parseAnswerReply, parseResultsReply, score, type QuizFormInput } from './popupForms.js';
 import { CLOSED, SKIPPED, type ProgressPopup } from './tmux.js';
 
 export { score };
@@ -132,7 +132,7 @@ export async function popQuiz(progress: ProgressPopup, cwd: string, thread: Thre
 	if (quiz === SKIPPED) return { result: 'skipped', reason: 'you' };
 	if (!quiz) return { result: 'skipped', reason: 'claude' };
 	const title = `#${thread.id} ${thread.title}`;
-	const form = (input: QuizFormInput) => progress.edit(JSON.stringify(input), QUIZ_FORM);
+	const form = (input: QuizFormInput) => progress.edit(JSON.stringify(input), 'quiz');
 	const answered = await form({ mode: 'answer', title, quiz });
 	if (answered === CLOSED) return null;
 	const reply = parseAnswerReply(answered, quiz);

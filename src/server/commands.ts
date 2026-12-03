@@ -1,8 +1,9 @@
 // What the board's keys and screens do, as commands a client sends the server (see protocol.ts). Each runs the
 // same action as the terminal board's key, on a board made for the one request: its messages and busy line go
 // back to the client that sent it, and its questions are asked over the request's live channel (Asker), the
-// command waiting for the answer. The popups (diffs, the commit and PR forms, the editor) are the client's: it
-// sends what they gave, e.g. `approve` with the commit message written.
+// command waiting for the answer. Its slow steps and forms (the commit form) go to the client's popup over the
+// same channel (remotePopup). The client's own popups (diffs, the PR viewer) open before it sends the command, with
+// what they gave, e.g. `review`.
 
 import type { BoardCore } from '../core/core.js';
 import { importThread, submitNewThread, type ImportedThread } from '../board/adding.js';
@@ -17,11 +18,14 @@ import { approveWithoutChanges, commitStep, sendComments, stageStep, updateFromM
 import { runCommand, stopRun } from '../board/runs.js';
 import { inWorktree } from '../board/worktree.js';
 import { errorMessage } from '../errors.js';
+import { writeCommit } from '../review.js';
+import type { ProgressPopup } from '../tmux.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
 import type { QuizRecord } from '../quiz.js';
 import { forwardedMoveProblem, moveProblem } from '../threads.js';
 import type { Asker } from './asker.js';
+import { remotePopup } from './remotePopup.js';
 import type { Progress } from './protocol.js';
 
 export type Command =
@@ -35,10 +39,9 @@ export type Command =
 	| { op: 'rebase'; thread: string }
 	// W, on the threads the client shows.
 	| { op: 'wakeStalled' }
-	// Approving a step (d, then a): stage it, for the client to draft its message from, then commit with the
-	// message as written. Without a message, the step's checkpoint is ticked off with nothing to commit.
-	| { op: 'stage'; thread: string }
-	| { op: 'approve'; thread: string; message?: string; notes?: string }
+	// Approving a step (d, then a): stage it, have claude draft its message for the commit form, and commit it as
+	// written. withoutChanges: the step's checkpoint is ticked off with nothing to commit (d found no changes).
+	| { op: 'approve'; thread: string; withoutChanges?: boolean }
 	// c, once the comments are written.
 	| { op: 'comment'; thread: string; text: string }
 	// Moving into PR: check it can open, and where from (its data, PrPrepared), before the client writes the description.
@@ -67,7 +70,6 @@ export const COMMAND_OPS = [
 	'toggleLocal',
 	'rebase',
 	'wakeStalled',
-	'stage',
 	'approve',
 	'comment',
 	'prPrepare',
@@ -114,7 +116,7 @@ export async function performCommand(
 	command: Command,
 	context: CommandContext,
 	progress: (update: Progress) => void,
-	asker: Pick<Asker, 'ask'>,
+	asker: Pick<Asker, 'ask' | 'edit' | 'wait' | 'onSignal'>,
 ): Promise<CommandReply> {
 	let done = false;
 	let message = '';
@@ -164,7 +166,7 @@ export async function performCommand(
 	};
 	let data: unknown;
 	try {
-		data = await track(perform(board, command));
+		data = await track(perform(board, command, title => remotePopup(asker, title)));
 		// What the action started in the background (its board.run, an answered question's action) is part of it.
 		while (pending.size) await Promise.allSettled([...pending]);
 	} catch (err) {
@@ -193,7 +195,10 @@ const onKey = (board: Board, id: string, fn: (board: Board, thread: Thread) => u
 const inThreadWorktree = (board: Board, id: string, fn: (cwd: string, thread: Thread) => unknown) =>
 	onKey(board, id, (board, thread) => inWorktree(board, thread, async cwd => void (await fn(cwd, thread)), { git: true }));
 
-async function perform(board: Board, command: Command): Promise<unknown> {
+/** The popup a command shows its waits and forms in, on the client that sent it. */
+type Popup = (title: string) => ProgressPopup;
+
+async function perform(board: Board, command: Command, popup: Popup): Promise<unknown> {
 	switch (command.op) {
 		case 'open':
 			return onKey(board, command.thread, openThread);
@@ -212,14 +217,9 @@ async function perform(board: Board, command: Command): Promise<unknown> {
 			return onKey(board, command.thread, updateFromMain);
 		case 'wakeStalled':
 			return wakeStalled(board, board.shown());
-		case 'stage': {
-			let staged = false;
-			await inThreadWorktree(board, command.thread, async cwd => void (staged = await stageStep(board, cwd)));
-			return { staged };
-		}
 		case 'approve':
 			return inThreadWorktree(board, command.thread, (cwd, thread) =>
-				command.message === undefined ? approveWithoutChanges(board, cwd, thread) : commitStep(board, cwd, thread, { message: command.message, notes: command.notes ?? '' }),
+				command.withoutChanges ? approveWithoutChanges(board, cwd, thread) : approveStep(board, cwd, thread, popup(' commit ')),
 			);
 		case 'comment': {
 			const thread = threadOf(board, command.thread);
@@ -286,6 +286,23 @@ async function perform(board: Board, command: Command): Promise<unknown> {
 			board.setState(removed.state);
 			return board.setMessage(removed.message);
 		}
+	}
+}
+
+/**
+ * Approve the step: stage everything, have claude draft the message in the client's commit form, then commit
+ * what was staged (claude may have gone on meanwhile) and tell claude to move on (see commitStep).
+ */
+async function approveStep(board: Board, cwd: string, thread: Thread, progress: ProgressPopup) {
+	if (!(await stageStep(board, cwd))) return;
+	try {
+		const latest = board.state().threads.find(t => t.id === thread.id) ?? thread;
+		const form = await writeCommit(progress, cwd, latest);
+		if (!form) return board.setMessage('⚠ Commit cancelled (changes left staged)');
+		progress.status('committing');
+		await commitStep(board, cwd, thread, form);
+	} finally {
+		await progress.close();
 	}
 }
 

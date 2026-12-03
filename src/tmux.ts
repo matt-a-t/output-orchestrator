@@ -325,6 +325,9 @@ export const CLOSED = Symbol('closed');
 /** What a cancellable resolves with when s skips it (see its `skip` option). */
 export const SKIPPED = Symbol('skipped');
 
+/** The forms a ProgressPopup edits in: the commit form, the PR's title and description ($EDITOR), the pop quiz. */
+export type FormKind = 'commit' | 'pr' | 'quiz';
+
 /** A popup the board keeps open through a slow flow: it shows a status, opens an editor when asked, and closes when told. */
 export type ProgressPopup = {
 	/** Show `text` with a spinner. */
@@ -338,18 +341,18 @@ export type ProgressPopup = {
 	cancellable<T>(text: string, fn: (signal: AbortSignal) => Promise<T>, opts: { accept?: boolean; skip: string }): Promise<T | typeof CLOSED | typeof SKIPPED>;
 	/** Whether a was pressed during a cancellable that allows it, to take its result without editing it. */
 	accepted(): boolean;
-	/** Open the popup's editor (or `editor`, for this once) on `text`; resolves with what was saved, or CLOSED if the popup closed first. */
-	edit(text: string, editor?: string): Promise<string | typeof CLOSED>;
+	/** Open `form` on `text`; resolves with what was saved, or CLOSED if the popup closed (or the form couldn't be shown). */
+	edit(text: string, form: FormKind): Promise<string | typeof CLOSED>;
 	/** Resolves once the popup has closed, whether by close() or by being cancelled. */
 	closed: Promise<typeof CLOSED>;
 	close(): Promise<void>;
 };
 
 // Talks to the board through files in $1: shows status (and "q cancel" while cancellable exists, and a to toggle
-// accept while acceptable does, and s to skip while skippable does, which holds what it skips), runs the editor (or the
-// one in the editor file, if there is one) on edit.md each time go appears, and exits once done appears. Cancelling exits with 3.
+// accept while acceptable does, and s to skip while skippable does, which holds what it skips), runs the editor in
+// the editor file on edit.md each time go appears, and exits once done appears. Cancelling exits with 3.
 const PROGRESS_SCRIPT = `
-dir=$1 editor=$2 frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0
+dir=$1 frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0
 cancel() { [ -e "$dir/cancellable" ] && exit 3; }
 trap cancel INT
 tput civis
@@ -359,7 +362,7 @@ while [ ! -e "$dir/done" ]; do
 		# The status line has no newline after it, and an editor that doesn't take the whole screen draws from there.
 		clear
 		tput cnorm
-		if [ -e "$dir/editor" ]; then $(cat "$dir/editor") "$dir/edit.md"; else $editor "$dir/edit.md"; fi
+		$(cat "$dir/editor") "$dir/edit.md"
 		touch "$dir/edited"
 		clear
 		tput civis
@@ -385,11 +388,12 @@ while [ ! -e "$dir/done" ]; do
 done
 `;
 
-export function progressPopup(title: string, editor: string): ProgressPopup {
+/** A ProgressPopup in this tmux client, running `editor(form)` as the editor command for each form. */
+export function progressPopup(title: string, editor: (form: FormKind) => string): ProgressPopup {
 	const dir = mkdtempSync(join(tmpdir(), 'oo-progress-'));
 	const file = (name: string) => join(dir, name);
 	let open = true;
-	const closed = popup(`bash -c ${shellQuote(PROGRESS_SCRIPT)} oo ${shellQuote(dir)} ${shellQuote(editor)}`, { title }).then((): typeof CLOSED => {
+	const closed = popup(`bash -c ${shellQuote(PROGRESS_SCRIPT)} oo ${shellQuote(dir)}`, { title }).then((): typeof CLOSED => {
 		open = false;
 		return CLOSED;
 	});
@@ -428,11 +432,10 @@ export function progressPopup(title: string, editor: string): ProgressPopup {
 		accepted() {
 			return existsSync(file('accept'));
 		},
-		async edit(text, editor) {
+		async edit(text, form) {
 			rmSync(file('edited'), { force: true });
 			writeFileSync(file('edit.md'), text);
-			if (editor) writeFileSync(file('editor'), editor);
-			else rmSync(file('editor'), { force: true });
+			writeFileSync(file('editor'), editor(form));
 			writeFileSync(file('go'), '');
 			while (!existsSync(file('edited'))) {
 				if (!open) return CLOSED;

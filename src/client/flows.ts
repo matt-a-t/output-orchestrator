@@ -1,13 +1,13 @@
-// The keys whose popups (diffs, the commit and PR forms, vim, the PR viewer) open in the client's tmux, before
-// the server is sent what they gave: approving a step, commenting on a diff, opening and viewing a PR.
+// The keys whose popups (diffs, the PR form, vim, the PR viewer) open in the client's tmux, before the server is
+// sent what they gave: approving a step, commenting on a diff, opening and viewing a PR.
 
 import { quizMessage } from '../board/pr.js';
-import { EDITOR, parsePr, prText } from '../editor.js';
+import { parsePr, prText } from '../editor.js';
 import { resultMessage } from '../errors.js';
-import { COMMIT_FORM, type CommitForm } from '../popupForms.js';
+import { formEditor } from '../popupForms.js';
 import { draftPr, openPrInBrowser, withTicket } from '../prHost.js';
 import { popQuiz, type QuizOutcome, type QuizRecord } from '../quiz.js';
-import { reviewDiff, showDiff, showPr, writeCommit } from '../review.js';
+import { reviewDiff, showDiff, showPr } from '../review.js';
 import type { PrPrepared } from '../server/commands.js';
 import { openShellTab } from '../shell.js';
 import type { Thread } from '../state.js';
@@ -33,32 +33,15 @@ export const diffThread = (board: ClientBoard, thread: Thread, kind: 'step' | 't
 				const todos = latest(board, thread).todos ?? [];
 				const item = approvedTodo(todos);
 				if (kind === 'step' && item !== -1) {
-					return board.ask(`No step changes — mark "${todos[item]!.subject}" done?`, () => void board.command({ op: 'approve', thread: thread.id }));
+					return board.ask(`No step changes — mark "${todos[item]!.subject}" done?`, () => void board.command({ op: 'approve', thread: thread.id, withoutChanges: true }));
 				}
 				return board.setMessage(`No ${kind} changes`);
 			}
-			if (result === 'approved') await approveStep(board, cwd, thread);
+			// The server stages it, has claude draft the message for the commit form (in this client's popup) and commits it.
+			if (result === 'approved') await board.command({ op: 'approve', thread: thread.id });
 		},
 		{ git: true },
 	);
-
-/**
- * Approve the step: the server stages everything, claude drafts the message, and once it's edited in the commit
- * form the server commits it and tells claude to move on (see commitStep).
- */
-async function approveStep(board: ClientBoard, cwd: string, thread: Thread) {
-	const staged = await board.command({ op: 'stage', thread: thread.id });
-	if (!(staged.data as { staged?: boolean } | undefined)?.staged) return;
-	const progress = progressPopup(' commit ', COMMIT_FORM);
-	try {
-		const form: CommitForm | null = await writeCommit(progress, cwd, latest(board, thread));
-		if (!form) return board.setMessage('⚠ Commit cancelled (changes left staged)');
-		progress.status('committing');
-		await board.command({ op: 'approve', thread: thread.id, message: form.message, notes: form.notes });
-	} finally {
-		await progress.close();
-	}
-}
 
 /** c: comment on the diff in vim and send the comments to the thread's claude, waking it if it's closed. */
 export const commentOnDiff = (board: ClientBoard, thread: Thread) =>
@@ -138,7 +121,7 @@ async function describePr(
 	{ cwd, against }: PrPrepared,
 ): Promise<{ draft: { title: string; body: string } | null; quiz: QuizOutcome | null; record?: QuizRecord }> {
 	let progress: ProgressPopup | undefined;
-	const popup = () => (progress ??= progressPopup(' pull request ', EDITOR));
+	const popup = () => (progress ??= progressPopup(' pull request ', formEditor));
 	const base = against!;
 	try {
 		const quiz = await popQuiz(popup(), cwd, thread, base);
@@ -153,6 +136,7 @@ async function describePr(
 			written
 				? prText(withTicket(written, thread.ticket), thread.branch!)
 				: prText(withTicket({ title: thread.title, body: thread.plan }, thread.ticket), thread.branch!, "claude couldn't write the PR description; this is from the thread."),
+			'pr',
 		);
 		return { draft: edited === CLOSED ? null : parsePr(edited), quiz, record };
 	} finally {

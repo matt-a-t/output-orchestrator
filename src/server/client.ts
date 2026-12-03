@@ -8,13 +8,34 @@ import { CLOSED_BEFORE_ANSWERING, noAnswerWithin } from '../requests.js';
 import { DATA_DIR } from '../state.js';
 import type { YesNo } from './asker.js';
 import type { CommandContext } from './commands.js';
-import { applyPatch, fromWire, onMessages, send, socketFile, type Capability, type Progress, type Reply, type ServerMessage, type ServerRequest } from './protocol.js';
+import type { FormKind } from '../tmux.js';
+import {
+	applyPatch,
+	fromWire,
+	onMessages,
+	send,
+	socketFile,
+	type Capability,
+	type Progress,
+	type Reply,
+	type ServerMessage,
+	type ServerRequest,
+	type Signal,
+	type Wait,
+} from './protocol.js';
 
-/** What a request's caller does as it goes: shows its progress, and asks the user its questions (none: declined). */
+/**
+ * What a request's caller does as it goes: shows its progress, asks the user its questions and has them fill in
+ * its forms (none: declined), and shows its waits, sending back the user's signals during them.
+ */
 export type RequestHandlers = {
 	onProgress?: (update: Progress) => void;
 	/** Ask `question` (`no`: n does something too), resolving with the answer or null for declined. */
 	onAsk?: (question: string, no: boolean) => Promise<YesNo>;
+	/** Edit `text` in `form` in the request's popup (titled `title`), resolving with the edited text or null for closed. */
+	onEdit?: (title: string, form: FormKind, text: string) => Promise<string | null>;
+	/** Show a wait in the request's popup, or (null) close it; `signal` sends q, s or a back. */
+	onWait?: (wait: Wait | null, signal: (signal: Signal) => void) => void;
 };
 
 export class ServerConnection {
@@ -55,7 +76,7 @@ export class ServerConnection {
 	 */
 	request(
 		request: ServerRequest,
-		{ timeoutMs = 30_000, context, onProgress, onAsk }: { timeoutMs?: number | null; context?: CommandContext } & RequestHandlers = {},
+		{ timeoutMs = 30_000, context, onProgress, onAsk, onEdit, onWait }: { timeoutMs?: number | null; context?: CommandContext } & RequestHandlers = {},
 	): Promise<Reply> {
 		const id = randomUUID();
 		if (this.#closed) return Promise.resolve({ id, ok: false, message: CLOSED_BEFORE_ANSWERING });
@@ -74,6 +95,8 @@ export class ServerConnection {
 				},
 				onProgress,
 				onAsk,
+				onEdit,
+				onWait,
 			});
 			send(this.socket, { type: 'request', id, request, ...(context && { context }) });
 		});
@@ -145,11 +168,20 @@ export class ServerConnection {
 				this.#waiting.get(id)?.onProgress?.(update);
 				return;
 			}
-			case 'ask': {
+			case 'ask':
+			case 'input': {
 				const { id, askId } = message;
-				const onAsk = this.#waiting.get(id)?.onAsk;
-				const answered = onAsk ? onAsk(message.question, message.no).catch(() => null) : Promise.resolve(null);
-				void answered.then(answer => send(this.socket, { type: 'answer', id, askId, answer }));
+				const waiting = this.#waiting.get(id);
+				const asked =
+					message.type === 'ask'
+						? waiting?.onAsk?.(message.question, message.no)
+						: waiting?.onEdit?.(message.title, message.form, message.text);
+				void (asked ?? Promise.resolve(null)).catch(() => null).then(answer => send(this.socket, { type: 'answer', id, askId, answer }));
+				return;
+			}
+			case 'wait': {
+				const { id } = message;
+				this.#waiting.get(id)?.onWait?.(message.wait, signal => send(this.socket, { type: 'signal', id, ...signal }));
 				return;
 			}
 			case 'reply': {

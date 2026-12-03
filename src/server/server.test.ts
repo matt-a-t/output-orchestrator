@@ -7,7 +7,9 @@ import { sendRequest } from '../requests.js';
 import { loadState } from '../state.js';
 import { fakeTmux, fixture, git, gitFixture } from '../testHelpers.js';
 import { connectServer, type ServerConnection } from './client.js';
+import { CLOSED, SKIPPED } from '../tmux.js';
 import { Asker } from './asker.js';
+import { remotePopup } from './remotePopup.js';
 import { performCommand } from './commands.js';
 import { applyPatch, diffSnapshot, fromWire, socketFile, toWire, type ServerMessage } from './protocol.js';
 import { startServer } from './server.js';
@@ -252,32 +254,91 @@ test('the details screen saves only what changed, over what the thread has now',
 	assert.deepEqual([empty.ok, empty.message], [false, '✗ Title is empty']);
 });
 
-test('approving a step: staged for the client to write its message from, then committed with it, and only what was reviewed', async t => {
+test('approving a step is one command: staged, its message written in the client\'s commit form, and only what was reviewed committed', async t => {
 	// No claude window to tell.
 	fakeTmux(t);
 	const { dir, project } = await gitFixture([]);
 	await git(project, 'checkout', '-q', '-b', 'work');
 	await git(project, 'config', 'user.name', 't');
 	await git(project, 'config', 'user.email', 't@t');
-	// An imported thread, working in the project's own checkout.
+	// An imported thread, working in the project's own checkout, with its message drafted (so no claude is run).
 	const { core } = await served(undefined, {}, { dir });
+	const todos = [{ subject: 'The step', status: 'review' as const }];
 	core.setState(s => ({
 		...s,
-		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos: [{ subject: 'The step', status: 'review' }] }],
+		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos, drafts: { commit: 'Add the new file' } }],
 	}));
 	const connection = await client(dir);
-	assert.deepEqual((await connection.request({ op: 'stage', thread: '1' })).data, { staged: false });
+	connection.declare(['ask', 'edit']);
+	const forms: unknown[] = [];
+	const waits: unknown[] = [];
+	const approve = (edit: (text: string) => string | null) =>
+		connection.request(
+			{ op: 'approve', thread: '1' },
+			{
+				timeoutMs: null,
+				onWait: wait => waits.push(wait),
+				onEdit: async (title, form, text) => {
+					forms.push([title, form, JSON.parse(text)]);
+					return edit(text);
+				},
+			},
+		);
+	const nothing = await approve(() => null);
+	assert.deepEqual([nothing.ok, nothing.message, forms.length], [true, 'Nothing to commit', 0]);
 
 	writeFileSync(join(project, 'new.txt'), 'new\n');
-	const staged = await connection.request({ op: 'stage', thread: '1' });
-	assert.deepEqual(staged.data, { staged: true });
-	// claude, still at work while the message is written: not part of the step that was reviewed.
-	writeFileSync(join(project, 'later.txt'), 'later\n');
-	const approved = await connection.request({ op: 'approve', thread: '1', message: 'Add the new file' });
+	const cancelled = await approve(() => null);
+	assert.equal(cancelled.message, '⚠ Commit cancelled (changes left staged)');
+	assert.deepEqual(forms, [[' commit ', 'commit', { message: 'Add the new file' }]]);
+
+	const approved = await approve(text => {
+		// claude, still at work while the message is written: not part of the step that was reviewed.
+		writeFileSync(join(project, 'later.txt'), 'later\n');
+		return JSON.stringify({ ...JSON.parse(text), notes: '' });
+	});
 	assert.equal(approved.ok, true, approved.message);
 	assert.match(approved.message, /^Committed step on work · ✓ The step/);
 	assert.equal((await git(project, 'log', '-1', '--format=%s')).stdout, 'Add the new file');
 	assert.equal((await git(project, 'show', '--name-only', '--format=', 'HEAD')).stdout, 'new.txt');
 	assert.match((await git(project, 'status', '--porcelain')).stdout, /\?\? later\.txt/);
 	assert.equal(core.state().threads[0]!.todos![0]!.status, 'done');
+	// The popup showed committing, then closed.
+	assert.deepEqual(waits.slice(-2), [{ title: ' commit ', text: 'committing' }, null]);
+});
+
+test("a remote popup's step runs on the server: q aborts it, s skips it, a takes its result as it is", async () => {
+	const sent: ServerMessage[] = [];
+	const asker = new Asker('r1', message => sent.push(message), () => ['edit']);
+	const popup = remotePopup(asker, ' pull request ');
+	const aborted: boolean[] = [];
+	const step = (signal: AbortSignal) => new Promise<string>(resolve => signal.addEventListener('abort', () => (aborted.push(true), resolve('aborted'))));
+
+	const cancelling = popup.cancellable('claude is writing', step);
+	asker.signal({ action: 'cancel' });
+	assert.equal(await cancelling, CLOSED);
+	assert.deepEqual(aborted, [true]);
+	assert.deepEqual(sent[0], { type: 'wait', id: 'r1', wait: { title: ' pull request ', text: 'claude is writing', cancel: true, accept: true } });
+
+	const skipping = popup.cancellable('claude is writing your pop quiz', step, { accept: false, skip: 'skip the quiz' });
+	asker.signal({ action: 'skip' });
+	assert.equal(await skipping, SKIPPED);
+
+	let finish: (text: string) => void = () => {};
+	const accepting = popup.cancellable('claude is writing', () => new Promise<string>(resolve => (finish = resolve)));
+	asker.signal({ action: 'accept', on: true });
+	finish('the draft');
+	assert.equal(await accepting, 'the draft');
+	assert.equal(popup.accepted(), true);
+
+	// The form, answered; then closed by the client going.
+	const editing = popup.edit('text', 'pr');
+	const input = sent.at(-1) as Extract<ServerMessage, { type: 'input' }>;
+	assert.deepEqual([input.type, input.form, input.title], ['input', 'pr', ' pull request ']);
+	asker.answer(input.askId, 'edited');
+	assert.equal(await editing, 'edited');
+	const left = popup.cancellable('claude is writing', step);
+	asker.close();
+	assert.equal(await left, CLOSED);
+	await popup.close();
 });

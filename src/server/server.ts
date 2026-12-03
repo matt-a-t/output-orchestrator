@@ -89,6 +89,10 @@ export async function startServer(
 				return;
 			}
 			if (message.type === 'answer') return askers.get(message.id)?.answer(message.askId, message.answer);
+			if (message.type === 'signal') {
+				const { type: _, id, ...signal } = message;
+				return askers.get(id)?.signal(signal);
+			}
 			if (message.type === 'subscribe') {
 				if (subscribers.has(socket)) return;
 				// The snapshot as it is now: a patch still queued from before it applies to it all the same.

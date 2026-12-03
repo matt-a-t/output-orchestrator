@@ -42,8 +42,9 @@ declined with a `say`. `oo thread` falls back to `requests.jsonl` when it can't 
 The terminal board (`app.tsx`) is a client (`client/board.ts`, `ServerConnection` in `server/client.ts`): it reads
 the snapshot with `board/useCore.ts` and keeps only cursor, filter, search, screens, message and busy. Its keys
 (`board/bindings.ts`) send commands, except the ones whose popups and editors open in the client's own tmux
-(`client/flows.ts`: diffs, the commit and PR forms, comments, the PR viewer), which send what they gave once
-they close. `q` quits only the client; `Q` stops the server too. When the server goes away the board waits for it
+(`client/flows.ts`: diffs, the PR form, comments, the PR viewer), which send what they gave once they close. A
+command's own slow steps and forms (the commit form) run on the server in a `remotePopup` and show in the client's
+tmux popup (`client/popup.ts`), q, s and a going back as signals. `q` quits only the client; `Q` stops the server too. When the server goes away the board waits for it
 and reconnects, and it warns when the server runs another build (`buildId`). Keep React and Ink out of
 `src/core/`, `src/server/` and the `start*` functions (`core/imports.test.ts` checks): the server runs them without
 a terminal.
