@@ -227,10 +227,9 @@ test('commands refuse what the keys refuse, and say so', async () => {
 
 	const missing = await send({ op: 'open', thread: '9' });
 	assert.deepEqual([missing.ok, missing.message], [false, '✗ No thread #9']);
-	// Opening a PR takes the client's popups.
+	// Into PR opens its PR, which a thread whose directory has gone can't.
 	const intoPr = await send({ op: 'moveColumn', thread: '1', delta: 1 });
-	assert.equal(intoPr.ok, false);
-	assert.match(intoPr.message, /client's/);
+	assert.deepEqual([intoPr.ok, intoPr.message], [true, '⚠ /work/one no longer exists']);
 	assert.equal(core.state().threads[0]!.column, 'polish');
 
 	const acrossPriorities = await send({ op: 'swap', thread: '1', neighbour: '2', delta: -1 });

@@ -12,7 +12,7 @@ import { openThread, wake, wakeStalled } from '../board/claude.js';
 import { saveThreadFields, type ThreadFields } from '../board/edit.js';
 import { toggleLocal } from '../board/local.js';
 import { archiveThread, finishThread, moveColumn, swapThreads } from '../board/moves.js';
-import { mergeThreadPr, preparePr, reviewPr, type PrReview } from '../board/pr.js';
+import { mergeThreadPr, openPrFromBoard, reviewPr, type PrReview } from '../board/pr.js';
 import { removeProject, saveProject } from '../board/projects.js';
 import { approveWithoutChanges, commitStep, sendComments, stageStep, updateFromMain } from '../board/review.js';
 import { runCommand, stopRun } from '../board/runs.js';
@@ -22,14 +22,12 @@ import { writeCommit } from '../review.js';
 import type { ProgressPopup } from '../tmux.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
-import type { QuizRecord } from '../quiz.js';
-import { forwardedMoveProblem, moveProblem } from '../threads.js';
 import type { Asker } from './asker.js';
 import { remotePopup } from './remotePopup.js';
 import type { Progress } from './protocol.js';
 
 export type Command =
-	// The keys on a thread: ⏎, w, H/L (moving into PR is the client's, with prPrepare and `oo thread`'s pr), F, x, o, u.
+	// The keys on a thread: ⏎, w, H/L (into PR, opening its PR as openPr does), F, x, o, u.
 	| { op: 'open'; thread: string }
 	| { op: 'wake'; thread: string }
 	| { op: 'moveColumn'; thread: string; delta: -1 | 1 }
@@ -44,10 +42,9 @@ export type Command =
 	| { op: 'approve'; thread: string; withoutChanges?: boolean }
 	// c, once the comments are written.
 	| { op: 'comment'; thread: string; text: string }
-	// Moving into PR: check it can open, and where from (its data, PrPrepared), before the client writes the description.
-	| { op: 'prPrepare'; thread: string }
-	// The pop quiz taken before a PR that didn't open (failed, or cancelled after), kept for z.
-	| { op: 'quiz'; thread: string; record: QuizRecord }
+	// Moving into PR: the pop quiz and the PR form in the client's popup, then push and open it (see openPrFromBoard).
+	// skipQuiz (S): with the saved or claude's description as it is, once confirmed.
+	| { op: 'openPr'; thread: string; skipQuiz?: boolean }
 	// v, once the PR viewer says what to do.
 	| { op: 'merge'; thread: string }
 	| { op: 'review'; thread: string; review: PrReview }
@@ -72,8 +69,7 @@ export const COMMAND_OPS = [
 	'wakeStalled',
 	'approve',
 	'comment',
-	'prPrepare',
-	'quiz',
+	'openPr',
 	'merge',
 	'review',
 	'edit',
@@ -90,9 +86,6 @@ void allOps;
 
 export const isCommand = (request: { op: string }): request is Command => (COMMAND_OPS as readonly string[]).includes(request.op);
 
-
-/** prPrepare's data: where the PR is opened from, and what to describe it against (none if it has a PR already). */
-export type PrPrepared = { cwd: string; branch: string; against?: string; existing?: number };
 
 /** What the client has on the board. */
 export type CommandContext = {
@@ -116,7 +109,7 @@ export async function performCommand(
 	command: Command,
 	context: CommandContext,
 	progress: (update: Progress) => void,
-	asker: Pick<Asker, 'ask' | 'edit' | 'wait' | 'onSignal'>,
+	asker: Pick<Asker, 'ask' | 'edit' | 'wait' | 'onSignal' | 'shows'>,
 ): Promise<CommandReply> {
 	let done = false;
 	let message = '';
@@ -166,7 +159,8 @@ export async function performCommand(
 	};
 	let data: unknown;
 	try {
-		data = await track(perform(board, command, title => remotePopup(asker, title)));
+		const asking: Asking = { popup: title => remotePopup(asker, title), shows: asker.shows, ask: question => asker.ask(question, false) };
+		data = await track(perform(board, command, asking));
 		// What the action started in the background (its board.run, an answered question's action) is part of it.
 		while (pending.size) await Promise.allSettled([...pending]);
 	} catch (err) {
@@ -195,18 +189,36 @@ const onKey = (board: Board, id: string, fn: (board: Board, thread: Thread) => u
 const inThreadWorktree = (board: Board, id: string, fn: (cwd: string, thread: Thread) => unknown) =>
 	onKey(board, id, (board, thread) => inWorktree(board, thread, async cwd => void (await fn(cwd, thread)), { git: true }));
 
-/** The popup a command shows its waits and forms in, on the client that sent it. */
-type Popup = (title: string) => ProgressPopup;
+/**
+ * How a command reaches the client that sent it, beyond its board: the popup it shows its waits and forms in,
+ * whether the client can show that, and a y/n question to wait on.
+ */
+type Asking = { popup: (title: string) => ProgressPopup; shows: boolean; ask: (question: string) => Promise<'y' | 'n' | null> };
 
-async function perform(board: Board, command: Command, popup: Popup): Promise<unknown> {
+/** Open the thread's PR from the board, in the client's ' pull request ' popup. */
+const openPrWith = (board: Board, thread: Thread, { popup, shows, ask }: Asking, skipQuiz?: boolean) =>
+	board.run(() => openPrFromBoard(board, thread, { popup: popup(' pull request '), shows, ask }, { skipQuiz }), 'opening PR');
+
+async function perform(board: Board, command: Command, asking: Asking): Promise<unknown> {
 	switch (command.op) {
 		case 'open':
 			return onKey(board, command.thread, openThread);
 		case 'wake':
 			return onKey(board, command.thread, wake);
 		case 'moveColumn':
-			// Into PR is refused (moveThread): the client opens the PR with prPrepare, then pr.
-			return onKey(board, command.thread, (board, thread) => moveColumn(board, thread, command.delta), { hidden: true });
+			return onKey(
+				board,
+				command.thread,
+				(board, thread) => {
+					const index = (COLUMNS as readonly Column[]).indexOf(thread.column);
+					// Into PR opens its PR (moveThread refuses it).
+					if (index !== -1 && COLUMNS[index + command.delta] === 'pr') return openPrWith(board, thread, asking);
+					return moveColumn(board, thread, command.delta);
+				},
+				{ hidden: true },
+			);
+		case 'openPr':
+			return onKey(board, command.thread, (board, thread) => openPrWith(board, thread, asking, command.skipQuiz));
 		case 'finish':
 			return onKey(board, command.thread, finishThread);
 		case 'archive':
@@ -219,29 +231,11 @@ async function perform(board: Board, command: Command, popup: Popup): Promise<un
 			return wakeStalled(board, board.shown());
 		case 'approve':
 			return inThreadWorktree(board, command.thread, (cwd, thread) =>
-				command.withoutChanges ? approveWithoutChanges(board, cwd, thread) : approveStep(board, cwd, thread, popup(' commit ')),
+				command.withoutChanges ? approveWithoutChanges(board, cwd, thread) : approveStep(board, cwd, thread, asking.popup(' commit ')),
 			);
 		case 'comment': {
 			const thread = threadOf(board, command.thread);
 			return thread && onThread(() => sendComments(board, thread, command.text))(board, thread);
-		}
-		case 'prPrepare': {
-			let prepared: PrPrepared | undefined;
-			await onKey(board, command.thread, (board, thread) =>
-				board.run(async () => {
-					// As moving it does (see moveThread), before the client's popups.
-					const problem = forwardedMoveProblem(board.project(thread.project), thread, 'pr') ?? moveProblem(board.state(), thread, 'pr');
-					if (problem) return board.setMessage(problem);
-					const ready = await preparePr(board, thread, text => board.setBusy(text));
-					if ('problem' in ready) return board.setMessage(`✗ ${ready.problem}`);
-					prepared = { cwd: ready.cwd, branch: ready.thread.branch, against: ready.against, existing: ready.existing?.number };
-				}, 'checking the PR can open'),
-			);
-			return prepared;
-		}
-		case 'quiz': {
-			const thread = threadOf(board, command.thread);
-			return thread && board.updateThread(thread.id, { quiz: command.record });
 		}
 		case 'merge':
 			return inThreadWorktree(board, command.thread, (cwd, thread) => (thread.pr ? mergeThreadPr(board, cwd, thread.pr.number, thread) : noPr(board, thread)));

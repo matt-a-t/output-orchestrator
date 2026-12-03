@@ -4,9 +4,9 @@
 
 import type { Key } from 'ink';
 import type { ClientBoard } from '../client/board.js';
-import { browsePr, commentOnDiff, diffThread, openPr, openShell, viewThreadPr } from '../client/flows.js';
+import { browsePr, commentOnDiff, diffThread, openShell, viewThreadPr } from '../client/flows.js';
 import type { Command } from '../server/commands.js';
-import { COLUMNS, type Column, type Thread } from '../state.js';
+import type { Thread } from '../state.js';
 import { onThread } from './board.js';
 import type { DetailTab } from './details.js';
 
@@ -23,16 +23,8 @@ export type Binding = { key: string; meta?: boolean; run: (board: ClientBoard, t
 const sends = (command: (thread: Thread) => Command, options?: { hidden?: boolean }) =>
 	onThread<ClientBoard>((board, thread) => board.command(command(thread)), options);
 
-/** H / L: one column left or right, or, into PR, opening the thread's PR (whose popups are the client's). */
-const moves = (delta: -1 | 1) =>
-	onThread<ClientBoard>(
-		(board, thread) => {
-			const index = (COLUMNS as readonly Column[]).indexOf(thread.column);
-			if (index !== -1 && COLUMNS[index + delta] === 'pr') return openPr(board, thread);
-			return board.command({ op: 'moveColumn', thread: thread.id, delta });
-		},
-		{ hidden: true },
-	);
+/** H / L: one column left or right; into PR, the server opens its PR, with the pop quiz and the PR form in this client's popup. */
+const moves = (delta: -1 | 1) => sends(t => ({ op: 'moveColumn', thread: t.id, delta }), { hidden: true });
 
 // IDEAS and archived threads have details too.
 const opens = (tab: DetailTab) => onThread<ClientBoard>((board, thread) => board.openDetails(thread, tab), { hidden: true });
@@ -53,6 +45,11 @@ export const BINDINGS: Binding[] = [
 		help: { section: 'Board', keys: 'H/L', what: 'move the thread a column (H: Planned → IDEAS, archived → Done; L: IDEAS → Planned)' },
 	},
 	{ key: 'L', run: moves(1) },
+	{
+		key: 'S',
+		run: sends(t => ({ op: 'openPr', thread: t.id, skipQuiz: true })),
+		help: { section: 'Board', what: "open its PR skipping the pop quiz, with its saved or claude's description as it is (asks first)" },
+	},
 	{ key: 'F', run: sends(t => ({ op: 'finish', thread: t.id })), help: { section: 'Board', what: 'straight to Done' } },
 	{ key: 'x', run: sends(t => ({ op: 'archive', thread: t.id }), { hidden: true }), help: { section: 'Board', what: 'archive (an IDEAS one too)' } },
 	{ key: 'o', run: sends(t => ({ op: 'toggleLocal', thread: t.id })), help: { section: 'Board', what: 'into / out of Local' } },

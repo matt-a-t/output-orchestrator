@@ -1,16 +1,17 @@
 // A thread's pull request: opening it, keeping up with its merge status, and showing it.
 
 import { existsSync } from 'node:fs';
-import { errorMessage, unknownProject } from '../errors.js';
+import { errorMessage, resultMessage, unknownProject } from '../errors.js';
 import { currentRef, defaultBranch, isDirty, pushBranch, pushState, stackStart } from '../git.js';
-import { createPr, findPr, mergePr, prStatus, submitReview, type ReviewComment, type ReviewEvent } from '../prHost.js';
+import { parsePr, prText } from '../editor.js';
+import { createPr, draftPr, findPr, mergePr, prStatus, submitReview, withTicket, type ReviewComment, type ReviewEvent } from '../prHost.js';
 import { runColumnHook } from '../hooks.js';
-import type { QuizOutcome } from '../quiz.js';
+import { popQuiz, type QuizOutcome } from '../quiz.js';
 import { USER_SENDER, type Thread } from '../state.js';
 import { followUpPrompt } from '../threadCommand.js';
-import { threadWindowName } from '../tmux.js';
+import { CLOSED, threadWindowName, type ProgressPopup } from '../tmux.js';
 import { contextUse, worthFreshStart } from '../transcripts.js';
-import { applyRequest, followUps, inCheckout, unblockedNote, unstackChildren, withDrafts } from '../threads.js';
+import { applyRequest, followUps, forwardedMoveProblem, inCheckout, moveProblem, unblockedNote, unstackChildren, withDrafts } from '../threads.js';
 import { closeClaude } from './claude.js';
 import { type Board, type Outcome } from './board.js';
 import { leaveLocalForDone, localProblem } from './local.js';
@@ -111,6 +112,86 @@ export async function openPr(board: Board, thread: Thread, steps: PrSteps): Prom
 	// A push may have fixed (or caused) conflicts, so don't wait for the next poll to show it.
 	void checkPr(board, { ...thread, ...patch, column: 'pr' });
 	return { ok: true, message: ran ? `${opened}; ${ran}` : opened };
+}
+
+/**
+ * The PR's title and description without a form: `given` (`oo thread pr`'s), else the thread's saved draft, else
+ * claude's, else its title and plan; with the ticket's prefix and link.
+ */
+export async function unwrittenPr(board: Board, cwd: string, thread: Thread, base: string, given: { title?: string; body?: string } = {}) {
+	const { title, body } = given;
+	const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
+	const draft =
+		body !== undefined
+			? { title: title ?? thread.title, body }
+			: await Promise.resolve(saved ?? draftPr(cwd, thread, base)).then(written => written && { ...written, ...(title !== undefined && { title }) });
+	return withTicket(draft ?? { title: title ?? thread.title, body: thread.plan }, thread.ticket);
+}
+
+/**
+ * In `popup` (the client's), the pop quiz, then the PR's title and description: claude's draft (or the saved one)
+ * edited in the PR form, or claude's as it is if a was pressed while it wrote. The quiz is kept on the thread
+ * straight away, whether or not the PR opens, for z. A null draft is cancelled or failed.
+ */
+export async function describePr(
+	board: Board,
+	popup: ProgressPopup,
+	cwd: string,
+	thread: Thread & { branch: string },
+	base: string,
+): Promise<{ draft: { title: string; body: string } | null; quiz: QuizOutcome | null }> {
+	try {
+		const quiz = await popQuiz(popup, cwd, thread, base);
+		if (quiz && quiz.result !== 'skipped' && quiz.record) board.updateThread(thread.id, { quiz: quiz.record });
+		if (!quiz || quiz.result === 'failed') return { draft: null, quiz };
+		const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
+		const written = saved ?? (await popup.cancellable('claude is writing the PR description', signal => draftPr(cwd, thread, base, signal)));
+		if (written === CLOSED) return { draft: null, quiz };
+		if (written && !saved && popup.accepted()) return { draft: withTicket(written, thread.ticket), quiz };
+		const edited = await popup.edit(
+			written
+				? prText(withTicket(written, thread.ticket), thread.branch)
+				: prText(withTicket({ title: thread.title, body: thread.plan }, thread.ticket), thread.branch, "claude couldn't write the PR description; this is from the thread."),
+			'pr',
+		);
+		return { draft: edited === CLOSED ? null : parsePr(edited), quiz };
+	} finally {
+		await popup.close();
+	}
+}
+
+/** What opening a PR from the board asks with: the client's popup, whether it can show it, and its y/n questions. */
+export type PrAsking = { popup: ProgressPopup; shows: boolean; ask: (question: string) => Promise<'y' | 'n' | null> };
+
+export const CANT_SHOW_PR_FORM = "Can't show the PR form here — open it with claude's description and skip the pop quiz?";
+
+/**
+ * Moving into PR on the board: the pop quiz (which has to be passed, or overridden), then the description written
+ * in the client's PR form; the PR is pushed and opened, and the thread moved to PR. A thread with a PR already is
+ * just pushed. `skipQuiz` (or a client that can't show the form, which is asked first) opens it with the saved or
+ * claude's description, unedited, once confirmed.
+ */
+export async function openPrFromBoard(board: Board, thread: Thread, { popup, shows, ask }: PrAsking, { skipQuiz = false } = {}) {
+	const problem = forwardedMoveProblem(board.project(thread.project), thread, 'pr') ?? moveProblem(board.state(), thread, 'pr');
+	if (problem) return board.setMessage(problem);
+	let quiz: QuizOutcome | null = null;
+	const outcome = await openPr(board, thread, {
+		status: text => board.setBusy(text),
+		describe: async (cwd, thread, base) => {
+			if (skipQuiz || !shows) {
+				const draft = thread.drafts?.pr ? 'its saved description' : "claude's description";
+				const question = skipQuiz ? `Open #${thread.id}'s PR without the pop quiz, with ${draft}?` : CANT_SHOW_PR_FORM;
+				if ((await ask(question)) !== 'y') return null;
+				board.setBusy(thread.drafts?.pr ? 'opening PR' : 'claude is writing the PR description');
+				return unwrittenPr(board, cwd, thread, base);
+			}
+			const written = await describePr(board, popup, cwd, { ...thread, branch: thread.branch! }, base);
+			quiz = written.quiz;
+			return written.draft;
+		},
+		close: () => popup.close(),
+	});
+	board.setMessage(quizMessage(resultMessage(outcome), quiz));
 }
 
 /** The status line after opening a PR from the board, with how its quiz went. */

@@ -1,19 +1,12 @@
-// The keys whose popups (diffs, the PR form, vim, the PR viewer) open in the client's tmux, before the server is
-// sent what they gave: approving a step, commenting on a diff, opening and viewing a PR.
+// The keys whose popups (diffs, vim, the PR viewer) open in the client's tmux, before the server is sent what they
+// gave: approving a step, commenting on a diff, viewing a PR.
 
-import { quizMessage } from '../board/pr.js';
-import { parsePr, prText } from '../editor.js';
-import { resultMessage } from '../errors.js';
-import { formEditor } from '../popupForms.js';
-import { draftPr, openPrInBrowser, withTicket } from '../prHost.js';
-import { popQuiz, type QuizOutcome, type QuizRecord } from '../quiz.js';
+import { openPrInBrowser } from '../prHost.js';
 import { reviewDiff, showDiff, showPr } from '../review.js';
-import type { PrPrepared } from '../server/commands.js';
 import { openShellTab } from '../shell.js';
 import type { Thread } from '../state.js';
 import { approvedTodo } from '../threads.js';
 import { inWorktree } from '../board/worktree.js';
-import { CLOSED, progressPopup, type ProgressPopup } from '../tmux.js';
 import type { ClientBoard } from './board.js';
 
 /** The thread as the board has it now, for a draft saved after the key's copy was taken. */
@@ -87,59 +80,3 @@ export function browsePr(board: ClientBoard, thread: Thread) {
 
 /** M-s: a shell on the thread's worktree in a new terminal tab (see openShellTab). */
 export const openShell = (board: ClientBoard, thread: Thread) => inWorktree(board, thread, async () => board.setMessage(await openShellTab(thread)));
-
-/**
- * Moving into PR: once the server says the PR can open, a pop quiz on the changes (which has to be passed, or
- * overridden), then claude drafts the PR in a popup and the user edits it there; the server pushes and opens it.
- * A thread that has a PR already is just pushed.
- */
-export const openPr = (board: ClientBoard, thread: Thread) =>
-	board.run(async () => {
-		const prepared = await board.command({ op: 'prPrepare', thread: thread.id });
-		const ready = prepared.data as PrPrepared | undefined;
-		if (!prepared.ok || !ready) return;
-		if (ready.existing !== undefined) return finishPr(board, thread, {}, null);
-		const written = await describePr(board, { ...latest(board, thread), branch: ready.branch }, ready);
-		if (!written.draft) {
-			if (written.record) await board.command({ op: 'quiz', thread: thread.id, record: written.record });
-			return board.setMessage(quizMessage('Cancelled', written.quiz));
-		}
-		await finishPr(board, thread, { ...written.draft, quiz: written.record, asWritten: true }, written.quiz);
-	}, 'opening PR');
-
-async function finishPr(board: ClientBoard, thread: Thread, pr: { title?: string; body?: string; quiz?: QuizRecord; asWritten?: boolean }, quiz: QuizOutcome | null) {
-	board.setBusy('pushing and opening the PR');
-	const reply = await board.request({ op: 'pr', thread: thread.id, ...pr });
-	if (reply.ok) board.showAtEnd('pr');
-	board.setMessage(quizMessage(resultMessage(reply), quiz));
-}
-
-/** The pop quiz, then the PR's title and description as edited (null: cancelled or failed), in one popup. */
-async function describePr(
-	board: ClientBoard,
-	thread: Thread,
-	{ cwd, against }: PrPrepared,
-): Promise<{ draft: { title: string; body: string } | null; quiz: QuizOutcome | null; record?: QuizRecord }> {
-	let progress: ProgressPopup | undefined;
-	const popup = () => (progress ??= progressPopup(' pull request ', formEditor));
-	const base = against!;
-	try {
-		const quiz = await popQuiz(popup(), cwd, thread, base);
-		// Kept whether or not the PR opens, so z can show how it went.
-		const record = quiz?.result !== 'skipped' ? quiz?.record : undefined;
-		if (!quiz || quiz.result === 'failed') return { draft: null, quiz, record };
-		const saved = thread.drafts?.pr;
-		const written = saved ?? (await popup().cancellable('claude is writing the PR description', signal => draftPr(cwd, thread, base, signal)));
-		if (written === CLOSED) return { draft: null, quiz, record };
-		if (written && !saved && popup().accepted()) return { draft: withTicket(written, thread.ticket), quiz, record };
-		const edited = await popup().edit(
-			written
-				? prText(withTicket(written, thread.ticket), thread.branch!)
-				: prText(withTicket({ title: thread.title, body: thread.plan }, thread.ticket), thread.branch!, "claude couldn't write the PR description; this is from the thread."),
-			'pr',
-		);
-		return { draft: edited === CLOSED ? null : parsePr(edited), quiz, record };
-	} finally {
-		await progress?.close();
-	}
-}

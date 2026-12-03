@@ -26,8 +26,8 @@ export function moveThread(board: Board, thread: Thread, column: (typeof COLUMNS
 	if (warning) board.setMessage(warning);
 	// Done closes its claude window.
 	if (column === 'done' && status === 'working') return board.setMessage(`⚠ ${stillWorking(thread.id)}`);
-	// Its popups are the client's (see client/flows.ts's openPr), and the PR is opened by `oo thread`'s pr.
-	if (column === 'pr') return board.setMessage("✗ Moving into PR is the client's: prPrepare, then pr");
+	// Opening its PR takes the quiz and the PR form (openPrFromBoard, which the moveColumn command runs) or `oo thread pr`.
+	if (column === 'pr') return board.setMessage('✗ Moving into PR opens its PR: openPr, or oo thread pr');
 	const move = async () => {
 		const unblocked = unblockedNote(board.state(), thread.id, column);
 		board.setColumn(thread.id, column);

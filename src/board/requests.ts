@@ -1,13 +1,12 @@
 import { errorMessage, resultMessage } from '../errors.js';
 import { RequestReader, respond, type Request, type Response } from '../requests.js';
-import { draftPr, withTicket } from '../prHost.js';
 import { applyRequest, forwardsPorts, moveProblem } from '../threads.js';
 import type { BoardCore } from '../core/core.js';
 import type { Board, Outcome } from './board.js';
 import { jobProblem } from './jobs.js';
 import { enterLocal, leaveLocal, localJob, localProblem } from './local.js';
 import { messageRequest } from './messages.js';
-import { openPr } from './pr.js';
+import { openPr, unwrittenPr } from './pr.js';
 
 /** Like t, except that it waits for the thread's claude instead of refusing: it's often the one asking. */
 async function localRequest(board: Board, { id, thread: threadId, local }: Extract<Request, { op: 'local' }>): Promise<Response> {
@@ -36,13 +35,11 @@ async function localRequest(board: Board, { id, thread: threadId, local }: Extra
 	return answer(outcome);
 }
 
-/** Like moving to PR on the board, except the description is given (or claude's draft, unedited) and there's no popup. */
-async function prRequest(board: Board, { id, thread: threadId, title, body, quiz, asWritten }: Extract<Request, { op: 'pr' }>): Promise<Response> {
+/** Like moving to PR on the board, except the description is given (or the saved or claude's draft, unedited) and there's no quiz or form. */
+async function prRequest(board: Board, { id, thread: threadId, title, body }: Extract<Request, { op: 'pr' }>): Promise<Response> {
 	const state = board.state();
 	const thread = state.threads.find(t => t.id === threadId);
 	if (!thread) return { id, ok: false, message: `No thread #${threadId}` };
-	// Kept whether or not the PR opens, so z can show how it went.
-	if (quiz) board.updateThread(thread.id, { quiz });
 	const answer = (outcome: Outcome): Response => ({ id, ...outcome, thread: thread.id });
 	const problem = moveProblem(state, thread, 'pr');
 	if (problem) return answer({ ok: false, message: problem });
@@ -50,18 +47,7 @@ async function prRequest(board: Board, { id, thread: threadId, title, body, quiz
 		return answer(
 			await openPr(board, thread, {
 				status: text => board.setBusy(text),
-				describe: async (cwd, thread, base) => {
-					// The board's own PR form gave the ticket's prefix and link to edit already.
-					if (asWritten && body !== undefined) return { title: title ?? thread.title, body };
-					const saved = board.state().threads.find(t => t.id === thread.id)?.drafts?.pr;
-					const draft =
-						body !== undefined
-							? { title: title ?? thread.title, body }
-							: await Promise.resolve(saved ?? draftPr(cwd, thread, base)).then(
-									written => written && { ...written, ...(title !== undefined && { title }) },
-								);
-					return withTicket(draft ?? { title: title ?? thread.title, body: thread.plan }, thread.ticket);
-				},
+				describe: (cwd, thread, base) => unwrittenPr(board, cwd, thread, base, { title, body }),
 				close: async () => {},
 			}),
 		);
