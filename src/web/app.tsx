@@ -1,21 +1,29 @@
-// The page: the board one column at a time (phone width), a thread's details, and the sheets a request's questions
-// and waits open in. Where it is lives in the URL's hash (#/active, #/t/12), so the phone's back button works.
+// The page: the board one column at a time (phone width), a thread's details and diffs, and the sheets a request's
+// questions, forms and waits open in. Where it is lives in the URL's hash (#/active, #/t/12, #/t/12/diff/step), so
+// the phone's back button works.
 
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Snapshot } from '../core/core.js';
 import type { YesNo } from '../server/asker.js';
 import type { Signal, Wait } from '../server/wire.js';
 import type { Column, Thread } from '../state.js';
+import type { FormKind } from '../tmux.js';
 import type { ChannelUi, Connection } from './connection.js';
-import { ALL_COLUMNS, badge, BOARD_COLUMNS, COLUMN_NAMES, currentTodo, marks, nextLine, remoteUrl, threadsIn, TODO_MARKS, undelivered, type Tone } from './model.js';
+import { Details } from './details.js';
+import { DiffView } from './diff.js';
+import { EditSheet, FORMS } from './forms.js';
+import { go, threadHash, type DiffKind, type Run } from './nav.js';
+import { Notice } from './ui.js';
+import { ALL_COLUMNS, badge, BOARD_COLUMNS, COLUMN_NAMES, marks, nextLine, threadsIn, type Tone } from './model.js';
 
 // Where the page is.
 
-type Route = { view: 'board'; column: Column } | { view: 'thread'; id: string };
+type Route = { view: 'board'; column: Column } | { view: 'thread'; id: string } | { view: 'diff'; id: string; kind: DiffKind };
 
 function parseRoute(hash: string): Route {
-	const [, first, second] = hash.replace(/^#/, '').split('/');
+	const [, first, second, third, fourth] = hash.replace(/^#/, '').split('/');
+	if (first === 't' && second && third === 'diff') return { view: 'diff', id: decodeURIComponent(second), kind: fourth === 'thread' ? 'thread' : 'step' };
 	if (first === 't' && second) return { view: 'thread', id: decodeURIComponent(second) };
 	const column = ALL_COLUMNS.find(c => c === first);
 	return { view: 'board', column: column ?? lastColumn() };
@@ -56,24 +64,24 @@ function useRoute(): Route {
 	return route;
 }
 
-const go = (hash: string) => {
-	if (location.hash !== hash) location.hash = hash;
-};
+
 
 // The channel: one question or wait at a time, shown as a sheet over whatever's on screen.
 
 type Asking = { question: string; no: boolean; answer: (answer: YesNo) => void };
 type Waiting = { wait: Wait; signal: (signal: Signal) => void; accept: boolean };
+/** A form to fill in (see formText.ts for its text in and out); answered with null when closed. */
+export type Editing = { title: string; form: FormKind; text: string; answer: (text: string | null) => void };
 
 /** The page's ChannelUi, as state a component can draw: what's being asked, and what's being waited on. */
 export function createChannel() {
 	let asking: Asking[] = [];
+	let editing: Editing[] = [];
 	let waiting: Waiting | null = null;
 	const listeners = new Set<() => void>();
 	const changed = () => listeners.forEach(l => l());
 	const ui: ChannelUi = {
-		// Forms (`edit`) come with the page's forms; until then the server declines them for it.
-		can: ['ask'],
+		can: ['ask', 'edit'],
 		ask: (question, no) =>
 			new Promise<YesNo>(resolve => {
 				const entry: Asking = {
@@ -88,7 +96,24 @@ export function createChannel() {
 				asking = [...asking, entry];
 				changed();
 			}),
-		edit: async () => null,
+		// A form the page can't draw yet is closed, as the terminal's q would.
+		edit: (title, form, text) =>
+			!FORMS.includes(form)
+				? Promise.resolve(null)
+				: new Promise<string | null>(resolve => {
+						const entry: Editing = {
+							title,
+							form,
+							text,
+							answer: answer => {
+								editing = editing.filter(e => e !== entry);
+								changed();
+								resolve(answer);
+							},
+						};
+						editing = [...editing, entry];
+						changed();
+					}),
 		wait: (wait, signal) => {
 			waiting = wait ? { wait, signal, accept: false } : null;
 			changed();
@@ -96,7 +121,7 @@ export function createChannel() {
 	};
 	return {
 		ui,
-		state: () => ({ asking: asking[0], waiting }),
+		state: () => ({ asking: asking[0], editing: editing[0], waiting }),
 		toggleAccept: () => {
 			if (!waiting) return;
 			waiting = { ...waiting, accept: !waiting.accept };
@@ -144,13 +169,28 @@ function useToasts(connection: Connection) {
 /** The tone of a message as the board writes them: ✗ failed, ⚠ a warning. */
 export const toneOf = (text: string): Tone => (text.startsWith('✗') ? 'alert' : text.startsWith('⚠') ? 'waiting' : 'muted');
 
+// Sending a command: its busy line while it runs, and what it said after.
+
+function useRun(connection: Connection, show: (text: string, tone?: Tone) => void) {
+	const [busy, setBusy] = useState<string | null>(null);
+	const run: Run = async (request, context) => {
+		setBusy('…');
+		const reply = await connection.request(request, { context, onProgress: p => p.busy !== undefined && setBusy(p.busy ?? null) });
+		setBusy(null);
+		show(reply.message, reply.ok ? toneOf(reply.message) : 'alert');
+		return reply;
+	};
+	return { run, busy };
+}
+
 // The page.
 
 export function App({ connection, channel }: { connection: Connection; channel: Channel }) {
 	const { snapshot, state } = useConnection(connection);
 	const route = useRoute();
 	const toasts = useToasts(connection);
-	const { asking, waiting } = useChannel(channel);
+	const { run, busy } = useRun(connection, toasts.show);
+	const { asking, editing, waiting } = useChannel(channel);
 	const [project, setProject] = useState<string | null>(() => stored(PROJECT_KEY));
 
 	useEffect(() => {
@@ -164,25 +204,29 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 	let body: ComponentChildren;
 	if (state === 'unauthorized') body = <Notice title="Not signed in">Open the link <code>oo web</code> prints on your computer, then come back.</Notice>;
 	else if (!snapshot) body = <Notice title={state === 'closed' ? 'Can’t reach oo' : 'Connecting…'}>{state === 'closed' ? 'Is oo server running? Trying again…' : ''}</Notice>;
-	else if (route.view === 'thread') {
+	else if (route.view === 'board') body = <Board snapshot={snapshot} column={route.column} project={project} />;
+	else {
 		const thread = snapshot.state.threads.find(t => t.id === route.id);
-		body = thread ? <Details snapshot={snapshot} thread={thread} /> : <Notice title={`No thread #${route.id}`}>It may have been archived.</Notice>;
-	} else body = <Board snapshot={snapshot} column={route.column} project={project} />;
+		if (!thread) body = <Notice title={`No thread #${route.id}`}>It may have been archived.</Notice>;
+		else if (route.view === 'diff') body = <DiffView thread={thread} kind={route.kind} run={run} />;
+		else body = <Details snapshot={snapshot} thread={thread} run={run} />;
+	}
 
 	const projects = snapshot?.state.projects.map(p => p.name) ?? [];
-	const back = route.view === 'thread';
-	const threadColumn = route.view === 'thread' ? snapshot?.state.threads.find(t => t.id === route.id)?.column : undefined;
+	const back = route.view !== 'board';
+	const up = route.view === 'diff' ? threadHash(route.id) : `#/${(route.view === 'thread' && snapshot?.state.threads.find(t => t.id === route.id)?.column) || lastColumn()}`;
 	return (
 		<div class="app">
 			<header class="top">
 				{back ? (
-					<button class="icon" aria-label="Back to the board" onClick={() => (history.length > 1 ? history.back() : go(`#/${threadColumn ?? lastColumn()}`))}>
+					<button class="icon" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go(up))}>
 						‹
 					</button>
 				) : (
 					<span class="brand">oo</span>
 				)}
 				<span class={`dot ${state}`} title={state} />
+				{busy && <span class="busy">{busy}</span>}
 				<span class="spacer" />
 				{!back && projects.length > 1 && (
 					<select aria-label="Project" value={project ?? ''} onChange={e => pickProject((e.target as HTMLSelectElement).value || null)}>
@@ -201,20 +245,14 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 					</button>
 				))}
 			</div>
-			{waiting && <WaitSheet waiting={waiting} toggleAccept={channel.toggleAccept} />}
+			{/* A form takes the place of the wait it follows, as in the terminal's popup. */}
+			{waiting && !editing && <WaitSheet waiting={waiting} toggleAccept={channel.toggleAccept} />}
+			{editing && <EditSheet editing={editing} />}
 			{asking && <AskSheet asking={asking} />}
 		</div>
 	);
 }
 
-function Notice({ title, children }: { title: string; children?: ComponentChildren }) {
-	return (
-		<div class="notice">
-			<h1>{title}</h1>
-			<p>{children}</p>
-		</div>
-	);
-}
 
 // The board: tabs for the columns, one column's cards at a time; swipe to the next.
 
@@ -278,7 +316,7 @@ function Card({ snapshot, thread: t }: { snapshot: Snapshot; thread: Thread }) {
 	const line = nextLine(t);
 	return (
 		<li>
-			<a class={`card${t.local ? ' local' : ''}`} href={`#/t/${encodeURIComponent(t.id)}`} style={project ? `--project: var(--c-${project.color})` : undefined}>
+			<a class={`card${t.local ? ' local' : ''}`} href={threadHash(t.id)} style={project ? `--project: var(--c-${project.color})` : undefined}>
 				<div class="head">
 					<span class={`badge ${b.tone}`} title={b.meaning}>
 						{b.mark}
@@ -302,97 +340,7 @@ function Card({ snapshot, thread: t }: { snapshot: Snapshot; thread: Thread }) {
 	);
 }
 
-// A thread's details: what it is, where it's at, its checkpoints, messages and plan.
-
-function Details({ snapshot, thread: t }: { snapshot: Snapshot; thread: Thread }) {
-	const b = badge(snapshot, t);
-	const todos = t.todos ?? [];
-	const current = currentTodo(todos);
-	const inbox = t.inbox ?? [];
-	const waiting = undelivered(inbox).length;
-	const merge = snapshot.merge[t.id];
-	const remote = remoteUrl(snapshot.remotes[t.id]);
-	const job = snapshot.jobs.get(t.id);
-	const status = useMemo(() => [b.meaning, job && `⟳ ${job.label}`, snapshot.unreviewed.has(t.id) && 'changes to review'].filter(Boolean).join(' · '), [b, job, snapshot.unreviewed, t.id]);
-	return (
-		<article class="details">
-			<h1>
-				<span class={`badge ${b.tone}`}>{b.mark}</span> #{t.id} {t.title}
-			</h1>
-			<p class="sub">
-				{t.project} · {COLUMN_NAMES[t.column]}
-				{t.local ? ' · Local' : ''}
-				{t.branch ? ` · ${t.branch}` : ''}
-			</p>
-			<p class="sub">{status}</p>
-			<p class="links">
-				{t.ticket && (
-					<a href={t.ticket.url} target="_blank" rel="noreferrer">
-						{t.ticket.key}
-					</a>
-				)}
-				{t.pr && (
-					<a href={t.pr.url} target="_blank" rel="noreferrer">
-						PR #{t.pr.number}
-						{merge ? ` · ${merge.state.toLowerCase()}${merge.mergeable === 'CONFLICTING' ? ', conflicts' : ''}` : ''}
-					</a>
-				)}
-				{remote && (
-					<a href={remote} target="_blank" rel="noreferrer">
-						Open in Claude
-					</a>
-				)}
-			</p>
-
-			{todos.length > 0 && (
-				<section>
-					<h2>
-						Checkpoints <span class="count">{todos.filter(x => x.status === 'done').length}/{todos.length}</span>
-					</h2>
-					<ol class="todos">
-						{todos.map((todo, i) => (
-							<li class={`${todo.status}${i === current ? ' current' : ''}`}>
-								<span class="todo-mark">{TODO_MARKS[todo.status]}</span>
-								<span>
-									{todo.afterMerge && <span class="after">after merge</span>}
-									{todo.subject}
-								</span>
-							</li>
-						))}
-					</ol>
-				</section>
-			)}
-
-			{inbox.length > 0 && (
-				<section>
-					<h2>
-						Messages {waiting > 0 && <span class="count">{waiting} waiting</span>}
-					</h2>
-					<ul class="inbox">
-						{[...inbox].reverse().map(m => (
-							<li class={m.delivered ? 'delivered' : ''}>
-								<div class="from">
-									{m.from === 'user' ? 'You' : m.from === 'unverified' ? 'Unverified' : `#${m.from}`} · {new Date(m.ts).toLocaleString()}
-									{!m.delivered && ' · waiting'}
-								</div>
-								<div class="text">{m.text}</div>
-							</li>
-						))}
-					</ul>
-				</section>
-			)}
-
-			{t.plan && (
-				<section>
-					<h2>Plan</h2>
-					<pre class="plan">{t.plan}</pre>
-				</section>
-			)}
-		</article>
-	);
-}
-
-// The sheets a request's questions and waits open in.
+// The sheets a request's questions and waits open in (its forms' are forms.tsx's).
 
 function AskSheet({ asking }: { asking: Asking }) {
 	return (

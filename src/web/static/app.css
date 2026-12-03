@@ -435,7 +435,8 @@ pre {
 	position: fixed;
 	left: 16px;
 	right: 16px;
-	bottom: calc(16px + env(safe-area-inset-bottom));
+	/* Under the top bar, clear of the diff view's buttons along the bottom. */
+	top: calc(60px + env(safe-area-inset-top));
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -530,4 +531,196 @@ pre {
 		margin-left: auto;
 		margin-right: auto;
 	}
+}
+
+/* The busy line, buttons and actions. */
+
+.busy {
+	font-size: 13px;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 16px 0 0;
+}
+
+.actions button,
+.button,
+.bar button,
+.message button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	padding: 8px 14px;
+	border-radius: 10px;
+	border: 1px solid var(--line);
+	background: var(--surface);
+	color: var(--text);
+	text-decoration: none;
+	font-size: 15px;
+}
+.actions .primary,
+.button.primary,
+.bar .primary,
+.message .primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--surface);
+	font-weight: 600;
+}
+.actions .quiet {
+	background: none;
+	color: var(--muted);
+}
+button:disabled {
+	opacity: 0.5;
+}
+
+.remote {
+	margin: 12px 0 0;
+}
+.note {
+	font-size: 13px;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+
+/* Forms: the message for claude, and the sheets'. */
+
+.message {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 20px;
+}
+.message label,
+.form label {
+	font-size: 13px;
+	color: var(--muted);
+}
+.message button {
+	align-self: flex-end;
+}
+textarea,
+input {
+	width: 100%;
+	font: inherit;
+	font-size: 16px;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	padding: 10px 12px;
+}
+textarea {
+	resize: vertical;
+}
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.form .buttons {
+	margin-top: 8px;
+}
+
+/* Diffs. */
+
+.diff-view {
+	padding: 16px 16px 120px;
+}
+.diff-view h1 {
+	font-size: 20px;
+	margin: 0 0 8px;
+}
+.response {
+	margin: 8px 0 12px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+.response summary {
+	font-size: 14px;
+	color: var(--muted);
+}
+.response .text {
+	margin-top: 8px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 14px;
+}
+.file {
+	margin: 10px 0;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--surface);
+	overflow: hidden;
+}
+.file summary {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	padding: 10px 12px;
+	font-size: 14px;
+}
+.file .path {
+	flex: 1;
+	font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+	overflow-wrap: anywhere;
+}
+.file .add {
+	color: var(--ok);
+}
+.file .del {
+	color: var(--alert);
+}
+.lines {
+	margin: 0;
+	padding: 6px 0;
+	overflow-x: auto;
+	font-size: 12px;
+	line-height: 1.5;
+	border-top: 1px solid var(--line);
+}
+.lines div {
+	padding: 0 12px;
+	white-space: pre;
+	min-width: max-content;
+}
+.lines .add {
+	background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.lines .del {
+	background: color-mix(in srgb, var(--alert) 14%, transparent);
+}
+.lines .hunk {
+	color: var(--info);
+}
+.lines .meta {
+	color: var(--muted);
+	font-style: italic;
+}
+.bar {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 3;
+	display: flex;
+	gap: 8px;
+	padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+	background: var(--bg);
+	border-top: 1px solid var(--line);
+}
+.bar button {
+	flex: 1;
 }

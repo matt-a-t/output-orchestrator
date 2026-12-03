@@ -122,3 +122,46 @@ export function remoteUrl(remote: string | undefined): string | undefined {
 	// Claude Code keeps it as session_… or cse_…; the app's links take session_.
 	return `https://claude.ai/code/${encodeURIComponent(remote.replace(/^cse_/, 'session_'))}`;
 }
+
+export type DiffLine = { text: string; kind: 'add' | 'del' | 'hunk' | 'meta' | 'context' };
+export type DiffFile = { path: string; added: number; removed: number; lines: DiffLine[] };
+
+/** `git diff`'s text a file at a time, its lines marked for colour, and each file's lines added and removed. */
+export function parseDiff(diff: string): DiffFile[] {
+	const files: DiffFile[] = [];
+	let file: DiffFile | undefined;
+	let inHunk = false;
+	// `git diff` ends in a newline, which isn't a line of the last file.
+	for (const text of diff.replace(/\n$/, '').split('\n')) {
+		const start = text.match(/^diff --git a\/(.*) b\/(.*)$/);
+		if (start) {
+			file = { path: start[2]!, added: 0, removed: 0, lines: [] };
+			files.push(file);
+			inHunk = false;
+			continue;
+		}
+		if (!file) continue;
+		if (text.startsWith('@@')) {
+			inHunk = true;
+			file.lines.push({ text, kind: 'hunk' });
+		} else if (!inHunk) {
+			// rename from, new file mode, Binary files differ: said once, before the hunks.
+			if (!/^(index |--- |\+\+\+ )/.test(text)) file.lines.push({ text, kind: 'meta' });
+		} else if (text.startsWith('+')) {
+			file.added++;
+			file.lines.push({ text, kind: 'add' });
+		} else if (text.startsWith('-')) {
+			file.removed++;
+			file.lines.push({ text, kind: 'del' });
+		} else file.lines.push({ text, kind: text.startsWith('\\') ? 'meta' : 'context' });
+	}
+	return files;
+}
+
+/** Where the thread can move with ← and → from its column, if anywhere (into PR opens its PR). */
+export function neighbours(column: Column): { left?: Column; right?: Column } {
+	const columns: readonly Column[] = BOARD_COLUMNS;
+	const at = columns.indexOf(column);
+	if (at === -1) return {};
+	return { left: columns[at - 1], right: columns[at + 1] };
+}

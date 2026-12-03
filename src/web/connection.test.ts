@@ -1,14 +1,15 @@
 // The page's connection against the real web transport (node has the browser's WebSocket).
 
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { BoardCore } from '../core/core.js';
 import { startHub } from '../server/hub.js';
 import { startWeb } from '../server/web.js';
 import type { Wait } from '../server/wire.js';
-import { fixture } from '../testHelpers.js';
+import { commitFormReply, readCommitFormText } from '../formText.js';
+import { fakeTmux, fixture, git, gitFixture } from '../testHelpers.js';
 import { Connection, type ChannelUi } from './connection.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -112,4 +113,51 @@ test('signed out (a wrong token), it says so instead of retrying', async () => {
 	cleanups.push(() => connection.close());
 	connection.connect();
 	await until(connection, () => connection.state === 'unauthorized');
+});
+
+test('approving a step from the page: the commit form comes to the page, and the message it gives is committed', async t => {
+	// No claude window to tell.
+	fakeTmux(t);
+	const { dir, project } = await gitFixture([]);
+	await git(project, 'checkout', '-q', '-b', 'work');
+	await git(project, 'config', 'user.name', 't');
+	await git(project, 'config', 'user.email', 't@t');
+	const home = join(dir, 'home');
+	mkdirSync(home);
+	const core = new BoardCore(dir, { home });
+	core.setState(s => ({
+		...s,
+		threads: [
+			// Its message saved ahead (oo thread draft commit), so no claude is asked for one.
+			{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos: [{ subject: 'The step', status: 'review' }], drafts: { commit: 'Add the file' } },
+		],
+	}));
+	const hub = startHub(core, { build: 'b1' });
+	const web = await startWeb(hub, { port: 0, token: () => 'tok', staticDir: dir });
+	cleanups.push(() => core.stop(), () => hub.close(), () => web.close());
+
+	const forms: [string, string][] = [];
+	const ui: ChannelUi = {
+		can: ['ask', 'edit'],
+		ask: async () => 'y',
+		edit: async (_title, form, text) => {
+			const { message } = readCommitFormText(text);
+			forms.push([form, message]);
+			return commitFormReply({ message: `${message}, edited on the phone`, notes: '' });
+		},
+		wait: () => {},
+	};
+	const connection = new Connection(ui, `ws://127.0.0.1:${web.port}/ws?token=tok`);
+	cleanups.push(() => connection.close());
+	connection.connect();
+	await until(connection, () => connection.state === 'open');
+
+	writeFileSync(join(project, 'new.txt'), 'new\n');
+	const diffed = await connection.request({ op: 'diff', thread: '1', kind: 'step' });
+	assert.match(JSON.stringify(diffed.data), /new\.txt/);
+	const reply = await connection.request({ op: 'approve', thread: '1' });
+	assert.equal(reply.ok, true, reply.message);
+	assert.deepEqual(forms, [['commit', 'Add the file']]);
+	assert.equal((await git(project, 'log', '-1', '--format=%s')).stdout, 'Add the file, edited on the phone');
+	assert.equal(core.state().threads[0]!.todos![0]!.status, 'done');
 });

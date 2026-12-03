@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Snapshot } from '../core/core.js';
 import type { Thread } from '../state.js';
-import { badge, blockersOf, currentTodo, marks, nextLine, planLine, remoteUrl, threadsIn } from './model.js';
+import { badge, blockersOf, currentTodo, marks, neighbours, nextLine, parseDiff, planLine, remoteUrl, threadsIn } from './model.js';
 
 const thread = (id: string, more: Partial<Thread> = {}): Thread => ({ id, title: `t${id}`, plan: '', project: 'p', column: 'active', createdAt: '', updatedAt: '', ...more });
 
@@ -79,4 +79,47 @@ test('the Remote Control link, from the id Claude Code keeps', () => {
 	assert.equal(remoteUrl(undefined), undefined);
 	assert.equal(remoteUrl('session_abc'), 'https://claude.ai/code/session_abc');
 	assert.equal(remoteUrl('cse_abc'), 'https://claude.ai/code/session_abc');
+});
+
+test("a diff a file at a time, its lines marked, and each file's count of lines added and removed", () => {
+	const diff = [
+		'diff --git a/src/a.ts b/src/a.ts',
+		'index 111..222 100644',
+		'--- a/src/a.ts',
+		'+++ b/src/a.ts',
+		'@@ -1,3 +1,3 @@',
+		' keep',
+		'-old',
+		'+new',
+		'+more',
+		'\\ No newline at end of file',
+		'diff --git a/img.png b/img.png',
+		'new file mode 100644',
+		'Binary files /dev/null and b/img.png differ',
+		'',
+	].join('\n');
+	const files = parseDiff(diff);
+	assert.deepEqual(
+		files.map(f => [f.path, f.added, f.removed]),
+		[
+			['src/a.ts', 2, 1],
+			['img.png', 0, 0],
+		],
+	);
+	assert.deepEqual(
+		files[0]!.lines.map(l => l.kind),
+		['hunk', 'context', 'del', 'add', 'add', 'meta'],
+	);
+	assert.deepEqual(
+		files[1]!.lines.map(l => l.text),
+		['new file mode 100644', 'Binary files /dev/null and b/img.png differ'],
+	);
+	assert.deepEqual(parseDiff(''), []);
+});
+
+test('← and → move along the board; Done is the end, and the hidden columns have neither', () => {
+	assert.deepEqual(neighbours('planned'), { left: undefined, right: 'active' });
+	assert.deepEqual(neighbours('polish'), { left: 'active', right: 'pr' });
+	assert.deepEqual(neighbours('done'), { left: 'followup', right: undefined });
+	assert.deepEqual(neighbours('archived'), {});
 });
