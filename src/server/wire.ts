@@ -81,6 +81,7 @@ export type WireSnapshot = {
 	merge: Record<string, PrStatus>;
 	jobs: [string, Job][];
 	ports: [string, [number, number][]][];
+	remotes: Record<string, string>;
 };
 
 /**
@@ -92,7 +93,7 @@ export type StatePatch = Partial<Omit<State, 'threads'>> & { threads?: Thread[];
 /** What changed in the snapshot: the live data whole, the state as a StatePatch. */
 export type SnapshotPatch = Partial<Omit<WireSnapshot, 'state'>> & { state?: StatePatch };
 
-const LIVE = ['statuses', 'liveWindows', 'runs', 'unreviewed', 'merge', 'jobs', 'ports'] as const satisfies readonly (keyof WireSnapshot)[];
+const LIVE = ['statuses', 'liveWindows', 'runs', 'unreviewed', 'merge', 'jobs', 'ports', 'remotes'] as const satisfies readonly (keyof WireSnapshot)[];
 // Doesn't compile if the snapshot gains a key LIVE leaves out: it would never reach the clients.
 const allLive: [Exclude<keyof Snapshot, 'state' | (typeof LIVE)[number]>] extends [never] ? true : never = true;
 void allLive;
@@ -107,6 +108,7 @@ const liveToWire: { [K in keyof Live]: (s: Snapshot) => Live[K] } = {
 	merge: s => s.merge,
 	jobs: s => [...s.jobs],
 	ports: s => [...s.ports].map(([name, ports]) => [name, [...ports]]),
+	remotes: s => s.remotes,
 };
 
 const liveFromWire: { [K in keyof Live]: (w: Live[K]) => Snapshot[K] } = {
@@ -117,6 +119,7 @@ const liveFromWire: { [K in keyof Live]: (w: Live[K]) => Snapshot[K] } = {
 	merge: w => w,
 	jobs: w => new Map(w),
 	ports: w => new Map(w.map(([name, ports]) => [name, new Map(ports)])),
+	remotes: w => w,
 };
 
 export function toWire(snapshot: Snapshot): WireSnapshot {

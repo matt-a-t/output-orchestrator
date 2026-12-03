@@ -180,8 +180,9 @@ where the time goes, read the files in \`~/.local/share/output-orchestrator\` (t
   including \`archived\` and \`ideas\`), \`local\` (\`on\`), \`pr\` (\`number\`, \`url\`), \`ticket\` (\`key\`), \`plan\` (the plan was edited)
   and \`removed\`. \`created\` lines marked \`backfilled: true\` are for threads made before history began: nothing they did
   before then is known, so leave them out of anything timed.
-- **\`events.jsonl\`**: one line per claude hook event in a thread, \`{thread, event, session, transcript, cwd, type, ts}\`,
+- **\`events.jsonl\`**: one line per claude hook event in a thread, \`{thread, event, session, transcript, cwd, type, remote, ts}\`,
   with \`event\` one of SessionStart, UserPromptSubmit, Stop, Notification, … and \`type\` the notification's type.
+  \`remote\` is the session's Remote Control id, on lines written while it had a Remote Control connection.
 - **Transcripts**: \`events.jsonl\` gives each session's transcript path (\`~/.claude/projects/…/<session>.jsonl\`), the
   conversation itself. Claude Code deletes them after \`cleanupPeriodDays\` (30 by default), so older ones may be gone.
 
@@ -219,6 +220,8 @@ export type HookEvent = {
 	/** Where claude was running. Missing from lines written before it was recorded. */
 	cwd?: string;
 	type?: string;
+	/** The session's Remote Control id while it had a connection (Claude Code's CLAUDE_CODE_BRIDGE_SESSION_ID). */
+	remote?: string;
 	ts: string;
 };
 

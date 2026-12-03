@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fakeBoard, fakeCommand, fixture } from '../testHelpers.js';
 import { threadWindowName } from '../tmux.js';
-import { coldResume, wake, wakeStalled, wakeThread } from './claude.js';
+import { coldResume, launchClaude, wake, wakeStalled, wakeThread } from './claude.js';
 
 const HOUR = 60 * 60_000;
 
@@ -118,4 +118,14 @@ test('a wake whose "resume anyway" goes unanswered gives up without waiting', as
 	const { board, thread, tmux } = activeElsewhere(t, () => {});
 	assert.equal(await wakeThread(board, thread, 'hello'), false);
 	assert.ok(!tmux.calls().some(c => c[0] === 'new-window' || c[0] === 'paste-buffer'));
+});
+
+test("claude is started with the thread as its session's name, to find it by in the Claude app", async t => {
+	const tmux = fakeCommand(t, 'tmux', { 'list-windows': { stdout: '' }, 'new-window': {}, 'set-option': {}, 'show-options': { stdout: '' } });
+	const { state, project } = fixture([{ title: 'Add the thing' }]);
+	await launchClaude(fakeBoard(state), state.threads[0]!, project, { background: true });
+	const args = tmux.calls().find(c => c[0] === 'new-window')!;
+	const name = args.indexOf('--name');
+	assert.ok(name !== -1, args.join(' '));
+	assert.equal(args[name + 1], '#1 Add the thing');
 });

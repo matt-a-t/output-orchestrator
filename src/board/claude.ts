@@ -109,6 +109,9 @@ export async function launchClaude(
 		'--append-system-prompt-file',
 		SKILL_PROMPT_FILE,
 		...(sessionId ? ['--resume', sessionId] : []),
+		// Findable by it in the Claude app's list of sessions, for Remote Control.
+		'--name',
+		`#${thread.id} ${thread.title}`,
 		...(mode ? ['--permission-mode', mode] : []),
 		// After `--` so a prompt starting with `-` isn't taken for an option.
 		...(prompt ? ['--', prompt] : []),

@@ -63,6 +63,7 @@ test('a patch carries what changed in a snapshot, and applying it gives the new 
 		merge: {},
 		jobs: [],
 		ports: [['oo-p-1', [[3000, 49152]]]],
+		remotes: { '1': 'session_abc' },
 	});
 	const renamed = t('2', 'renamed');
 	const next = { ...prev, state: { ...prev.state, threads: [c, renamed, t('4')] }, liveWindows: new Set(['oo-1', 'oo-4']) };
