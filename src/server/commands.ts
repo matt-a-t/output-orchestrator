@@ -2,9 +2,11 @@
 // keys and screens as commands, and shutdown. Each runs on a board made for its request (performOp): its messages
 // and busy line go back to the client that sent it, and its questions are asked over the request's live channel
 // (Asker), the op waiting for the answer. A command's slow steps and forms (claude's drafts, the commit and PR
-// forms, the pop quiz) go to the client's popup over the same channel (remotePopup). The client's own popups
-// (diffs, comments, the PR viewer) open before it sends the command, with what they gave, e.g. `review`.
+// forms, the pop quiz) go to the client's popup over the same channel (remotePopup). The terminal's own popups
+// (diffs, comments, the PR viewer) open before it sends the command, with what they gave, e.g. `review`; the web
+// page, with no tmux, gets the diff to show from `diff`.
 
+import { execa } from 'execa';
 import type { BoardCore } from '../core/core.js';
 import { importThread, submitNewThread, type ImportedThread } from '../board/adding.js';
 import { boardOn, onThread, type Board, type BoardUi } from '../board/board.js';
@@ -18,11 +20,14 @@ import { approveWithoutChanges, commitStep, sendComments, stageStep, updateFromM
 import { runCommand, stopRun } from '../board/runs.js';
 import { inWorktree } from '../board/worktree.js';
 import { errorMessage } from '../errors.js';
+import { diffArgs } from '../git.js';
 import { unknownOp, type DistributiveOmit, type Request, type Response } from '../requests.js';
 import { writeCommit } from '../review.js';
 import type { ProgressPopup } from '../tmux.js';
 import type { NewThreadSubmit } from '../newThreadForm.js';
 import { COLUMNS, type Column, type Project, type Thread } from '../state.js';
+import { approvedTodo } from '../threads.js';
+import { lastAssistantText } from '../transcripts.js';
 import type { Asker } from './asker.js';
 import { remotePopup } from './remotePopup.js';
 import type { Progress, Reply, ServerRequest } from './protocol.js';
@@ -43,6 +48,8 @@ export type Command =
 	| { op: 'approve'; thread: string; withoutChanges?: boolean }
 	// c, once the comments are written.
 	| { op: 'comment'; thread: string; text: string }
+	// What d and D show, for a client without the terminal's viewer (the web page): its data is Diffed.
+	| { op: 'diff'; thread: string; kind: 'step' | 'thread' }
 	// Moving into PR: the pop quiz and the PR form in the client's popup, then push and open it (see openPrFromBoard).
 	// skipQuiz (S): with the saved or claude's description as it is, once confirmed.
 	| { op: 'openPr'; thread: string; skipQuiz?: boolean }
@@ -71,6 +78,17 @@ export type CommandContext = {
 
 /** Where the client should look once the command is done: the end of a column. */
 export type Show = { column: Column };
+
+/**
+ * diff's data: git's stat and the diff itself (cut at MAX_DIFF_BYTES, `truncated` then), with claude's last reply.
+ * `empty` when there's nothing to show; for a step, `todo` is then the checkpoint `approve {withoutChanges}` ticks off.
+ */
+export type Diffed =
+	| { empty: false; stat: string; diff: string; truncated: boolean; response?: string }
+	| { empty: true; todo?: string; response?: string };
+
+/** More diff than a phone wants to scroll through. */
+export const MAX_DIFF_BYTES = 400_000;
 
 
 /**
@@ -238,6 +256,13 @@ export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, {
 			return thread && onThread(() => sendComments(board, thread, text))(board, thread);
 		},
 	},
+	diff: {
+		run: async (board, { thread: id, kind }) => {
+			let diffed: Diffed | undefined;
+			await inThreadWorktree(board, id, async (cwd, thread) => void (diffed = await diffOf(cwd, thread, kind)));
+			return diffed;
+		},
+	},
 	merge: {
 		run: (board, { thread: id }) => inThreadWorktree(board, id, (cwd, thread) => (thread.pr ? mergeThreadPr(board, cwd, thread.pr.number, thread) : noPr(board, thread))),
 	},
@@ -318,3 +343,18 @@ async function approveStep(board: Board, cwd: string, thread: Thread, progress: 
 }
 
 const noPr = (board: Board, thread: Thread) => board.setMessage(`✗ #${thread.id} has no PR`);
+
+/** The step's (uncommitted) or the thread's diff, as d and D show it, without colour. */
+async function diffOf(cwd: string, thread: Thread, kind: 'step' | 'thread'): Promise<Diffed> {
+	const response = (thread.transcriptPath && lastAssistantText(thread.transcriptPath)) || undefined;
+	const args = await diffArgs(cwd, kind, thread);
+	if (!args) {
+		const todos = thread.todos ?? [];
+		const item = kind === 'step' ? approvedTodo(todos) : -1;
+		return { empty: true, ...(item !== -1 && { todo: todos[item]!.subject }), response };
+	}
+	const git = async (extra: string[]) => (await execa('git', ['-C', cwd, ...args, '--no-color', '--no-ext-diff', ...extra], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+	const [stat, diff] = await Promise.all([git(['--stat']), git([])]);
+	const truncated = diff.length > MAX_DIFF_BYTES;
+	return { empty: false, stat, diff: truncated ? diff.slice(0, MAX_DIFF_BYTES) : diff, truncated, response };
+}
