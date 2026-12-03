@@ -27,6 +27,7 @@ const ooHook = (name: string) => [
 ];
 const PLAN_HOOK = ooHook('planHook');
 const SESSION_HOOK = ooHook('sessionHook');
+const PROMPT_HOOK = ooHook('promptHook');
 /** oo itself (this same dist or source), for tmux keys and panes that call back into it. */
 export const OO_COMMAND = [
 	process.execPath,
@@ -48,6 +49,7 @@ export function claudeSettings(nodeBinary: string): { hooks: Hooks } {
 	const hooks: Hooks = Object.fromEntries(HOOK_EVENTS.map(event => [event, [{ matcher: '*', hooks: [{ type: 'command', command }] }]]));
 	hooks.PostToolUse!.push({ matcher: 'ExitPlanMode', hooks: [{ type: 'command', command: node(PLAN_HOOK) }] });
 	hooks.SessionStart!.push({ matcher: '*', hooks: [{ type: 'command', command: node(SESSION_HOOK) }] });
+	hooks.UserPromptSubmit!.push({ matcher: '*', hooks: [{ type: 'command', command: node(PROMPT_HOOK) }] });
 	return { hooks };
 }
 
