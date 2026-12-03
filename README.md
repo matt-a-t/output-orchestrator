@@ -5,7 +5,7 @@ thread gets its own git worktree, branch and real `claude` running in a tmux win
 it from Planned through Active and Polish to PR, Follow-up and Done, and review and approve claude's changes
 from the board as you go.
 
-<!-- TODO: screenshot or asciinema of the board -->
+![The oo board](https://raw.githubusercontent.com/matt-a-t/output-orchestrator/main/docs/board.png)
 
 ## Requirements
 

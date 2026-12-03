@@ -36,7 +36,8 @@
     "typecheck": "tsc --noEmit && tsc -p src/web",
     "test": "tsx --test 'src/**/*.test.ts' 'src/**/*.test.tsx'",
     "prepublishOnly": "rm -rf dist && npm run build",
-    "build-web": "node scripts/build-web.mjs"
+    "build-web": "node scripts/build-web.mjs",
+    "screenshot": "FORCE_COLOR=3 tsx scripts/screenshot.tsx"
   },
   "engines": {
     "node": ">=22"
