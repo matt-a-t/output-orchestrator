@@ -26,12 +26,14 @@
   },
   "files": [
     "dist",
+    "!dist/**/*.test.js",
+    "!dist/testHelpers.js",
     "docker",
     "npm-shrinkwrap.json"
   ],
   "scripts": {
     "dev": "tsx src/cli.ts",
-    "build": "tsc && node scripts/build-web.mjs && chmod +x dist/cli.js",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-web.mjs && chmod +x dist/cli.js",
     "clean-build": "rm -rf dist && npm run build",
     "typecheck": "tsc --noEmit && tsc -p src/web",
     "test": "tsx --test 'src/**/*.test.ts' 'src/**/*.test.tsx'",
