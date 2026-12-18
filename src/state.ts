@@ -131,6 +131,8 @@ const ThreadSchema = z.preprocess(
 		color: z.enum(COLORS).optional(),
 		// Left out for normal, which most threads are.
 		priority: z.enum(PRIORITIES).optional(),
+		// Where IDEAS files it: a `/`-separated path (web/auth), kept wherever it moves (see folderRows). Unset for none.
+		folder: z.string().optional(),
 		// Claude's session ID for the thread's latest run, reported by the SessionStart hook; used to resume.
 		sessionId: z.string().optional(),
 		transcriptPath: z.string().optional(),

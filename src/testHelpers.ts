@@ -110,7 +110,7 @@ export function fakeClientBoard(
 		sent.push(request);
 		return { id: '', ...reply };
 	};
-	return { ...board, openDetails: () => {}, command: answer, request: answer, ...overrides, messages: board.messages, sent };
+	return { ...board, openDetails: () => {}, pickFolder: () => {}, command: answer, request: answer, ...overrides, messages: board.messages, sent };
 }
 
 /** Run git in `cwd`, with an identity so commits work anywhere. */

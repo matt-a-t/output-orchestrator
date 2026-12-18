@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { CLAUDE_MARKS, claudeStateOf, type ClaudeState } from '../boardRules.js';
+import { CLAUDE_MARKS, claudeStateOf, isFolderRow, type ClaudeState, type FolderRow } from '../boardRules.js';
 import { Box, Text } from 'ink';
 import { mergeLabel, type PrStatus } from '../prHost.js';
 import { PRIORITY_COLORS, PRIORITY_MARKS, type Column, type Project, type Thread } from '../state.js';
@@ -72,6 +72,28 @@ export const rowLines = (column: Column) => cardHeight(column) + (oneLiner(colum
 // A thread in Local stays in its column, its card outlined in yellow, which takes a line above and below.
 export const LOCAL_BORDER_LINES = 2;
 export const cardLines = (t: Thread) => rowLines(t.column) + (t.local ? LOCAL_BORDER_LINES : 0);
+// A folder in IDEAS (see folderRows) is one line, with a card's gap under it.
+export const FOLDER_ROW_LINES = 1 + CARD_GAP;
+/** The lines a row of a column takes, with the gap under it: a card, or a folder in IDEAS. */
+export const rowLinesOf = (row: Row) => (isFolderRow(row) ? FOLDER_ROW_LINES : cardLines(row));
+/** The gap under a row, which the last one shown doesn't need. */
+export const rowGap = (row: Row) => (isFolderRow(row) ? CARD_GAP : rowLines(row.column) - cardHeight(row.column));
+
+/** What a column shows: cards, and in IDEAS the folders inside the one it's showing first. */
+export type Row = Thread | FolderRow;
+
+/** A folder IDEAS shows: its name and how many ideas are in it, ⏎ (or a double-click) opening it. */
+export function FolderLine({ row, selected, last }: { row: FolderRow; selected: boolean; last: boolean }) {
+	return (
+		<Box flexShrink={0} marginBottom={last ? 0 : CARD_GAP}>
+			<Text wrap="truncate" inverse={selected}>
+				<Text color="cyan">▸ </Text>
+				<Text bold>{row.name}</Text>
+				<Text dimColor> ({row.count})</Text>
+			</Text>
+		</Box>
+	);
+}
 
 export type CardProps = Props;
 type Props = {
@@ -101,8 +123,10 @@ type Props = {
 	compacted: boolean;
 	// How long since it last changed, once it's been a day (staleAge).
 	age: string | undefined;
-	// Whether it's the last card shown in its column, which has no gap under it (visibleSlice doesn't count one).
+	// Whether it's the last card shown in its column, which has no gap under it (visibleRows doesn't count one).
 	last?: boolean;
+	// Its IDEAS folder, shown before its plan while a search shows IDEAS without its folders.
+	folder?: string;
 };
 
 /** A thread's four lines on the board and the gap under them (one line in Done), outlined in yellow while it's in Local. */
@@ -162,13 +186,13 @@ export const QUIZ_COLORS = { passed: 'green', overridden: 'yellow', failed: 'red
 const ready = (label: string, done: boolean): Mark => (done ? { text: `${label}✓`, color: 'green' } : { text: label, dim: true });
 
 /** A card's third line: what moves the thread on from its column, or what it's busy with in the background (job). */
-export function nextLine(t: Thread, merge: PrStatus | undefined, job?: string): Mark[] {
+export function nextLine(t: Thread, merge: PrStatus | undefined, job?: string, folder?: string): Mark[] {
 	if (job) return [{ text: `⟳ ${job}`, color: 'cyan' }];
 	const todos = t.todos ?? [];
 	switch (t.column) {
 		case 'ideas':
 		case 'planned':
-			return t.plan ? [{ text: planLine(t.plan), dim: true }] : [];
+			return [...(folder ? [{ text: `${folder}/ `, color: 'cyan', dim: true }] : []), ...(t.plan ? [{ text: planLine(t.plan), dim: true }] : [])];
 		case 'active': {
 			if (!todos.length) return [];
 			// The step handed over for review comes first: it's what's waiting on you.
@@ -203,7 +227,7 @@ const readyToMove = (t: Thread) =>
 	(t.column === 'active' && preMergeDone(t.todos)) || (t.column === 'followup' && !followUps(t.todos).length && todosDone(t.todos));
 
 function CardLines(props: Props) {
-	const { thread: t, selected, project, merge, blockers, job, tokens, warmFor, compacted, age, last } = props;
+	const { thread: t, selected, project, merge, blockers, job, tokens, warmFor, compacted, age, last, folder } = props;
 	const oneLine = cardHeight(t.column) === 1;
 	const color = t.color ?? project?.color;
 	// A blocked thread's title is dimmed, so the threads that can go on stand out.
@@ -240,7 +264,7 @@ function CardLines(props: Props) {
 					<Box flexShrink={1}>
 						<Text wrap="truncate" inverse={selected}>
 							{'  '}
-							{nextLine(t, merge, job).map((m, i) => (
+							{nextLine(t, merge, job, folder).map((m, i) => (
 								<Text key={i} color={m.color} bold={m.bold} dimColor={m.dim}>
 									{m.text}
 								</Text>

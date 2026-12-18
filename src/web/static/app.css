@@ -549,7 +549,8 @@ pre {
 .actions button,
 .button,
 .bar button,
-.comment button {
+.comment button,
+.folder-field button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -566,7 +567,8 @@ pre {
 .actions .primary,
 .button.primary,
 .bar .primary,
-.comment .primary {
+.comment .primary,
+.folder-field .primary {
 	background: var(--accent);
 	border-color: var(--accent);
 	color: var(--surface);
@@ -768,4 +770,55 @@ textarea {
 }
 .quiz-review p {
 	margin: 2px 0;
+}
+
+/* Ideas' folders: where the tab is, and the folders inside it. */
+
+.crumbs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px;
+	padding: 0 16px 8px;
+	font-size: 15px;
+	overflow-wrap: anywhere;
+}
+.crumbs a {
+	color: var(--accent);
+	text-decoration: none;
+}
+.crumbs .sep {
+	color: var(--muted);
+}
+.card.folder {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	border-left-color: var(--line);
+	font-weight: 600;
+}
+.card.folder .title {
+	flex: 1;
+}
+.folder-mark {
+	color: var(--muted);
+}
+
+/* A thread's folder, on its page. */
+
+.folder-field {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+	margin-top: 16px;
+}
+.folder-field label {
+	width: 100%;
+	font-size: 13px;
+	color: var(--muted);
+}
+.folder-field input {
+	flex: 1;
+	min-width: 0;
 }

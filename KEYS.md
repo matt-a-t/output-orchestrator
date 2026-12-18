@@ -9,7 +9,7 @@ tables here list every bound key, so keep the two in step.
 | Key | |
 |---|---|
 | `h`/`l` `j`/`k` | move (arrows too) |
-| `H`/`L` | move the thread a column (`H` on a Planned one shelves it in IDEAS, `L` brings it back; `H` brings an archived one back to Done) |
+| `H`/`L` | move the thread a column (`H` on a Planned one shelves it in IDEAS, in the folder you pick or type, and on an idea refiles it; `L` brings it back; `H` brings an archived one back to Done) |
 | `S` | open its PR skipping the pop quiz, with its saved or claude's description as it is (asks first) |
 | `J`/`K` | reorder within its column, among the threads of its priority |
 | `⏎` | open (or resume) its claude |
@@ -26,8 +26,8 @@ tables here list every bound key, so keep the two in step.
 | `!` | cycle its priority: normal → high (`▲`, top of its column) → low (`▽`, bottom); `oo thread priority` from the shell |
 | `p` | filter by project |
 | `/` | search the id, title, plan, ticket, branch and PR as you type; `⏎` keeps it, `esc` drops it |
-| `esc` | clear the search, then the project filter |
-| `I` | show / hide an IDEAS column before Planned (its cards take only `L`, `x`, `e`, `t`, `z`, `b`, `J`/`K` and `!`) |
+| `esc` | up out of an IDEAS folder, else clear the search, then the project filter |
+| `I` | show / hide an IDEAS column before Planned (its cards take only `H`, `L`, `x`, `e`, `t`, `z`, `b`, `J`/`K` and `!`); `⏎` on a folder in it opens it, `esc` goes back up, and a search shows every idea whatever its folder |
 | `A` | show / hide an ARCHIVED column after Done (archived cards take only `H`, `e`, `t`, `z`, `b`, `J`/`K` and `!`) |
 | `r` | run one of the project's commands (dev server, tests, migrations…) in a new terminal window (see below) |
 | `P` | projects (their hooks, commands, wake prompt and when idle claudes close) |

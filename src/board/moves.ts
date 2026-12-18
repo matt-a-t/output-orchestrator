@@ -1,5 +1,6 @@
 // Moving a thread between columns, and out of them (IDEAS, Done, archived).
 
+import { normalizeFolder } from '../boardRules.js';
 import { stillWorking } from '../errors.js';
 import { COLUMNS, type Thread } from '../state.js';
 import { doneProblem, forwardedMoveProblem, forwardsPorts, merged, moveProblem, moveWarning, priorityOf, shelveProblem, unblockedNote, unstackChildren } from '../threads.js';
@@ -48,11 +49,14 @@ export function moveThread(board: Board, thread: Thread, column: (typeof COLUMNS
 	}, 'checking PR');
 }
 
-/** H / L: one column left or right. H on an archived thread brings it back to Done, and on a Planned one shelves it in IDEAS. */
-export function moveColumn(board: Board, thread: Thread, delta: number) {
+/**
+ * H / L: one column left or right. H on an archived thread brings it back to Done, and on a Planned one shelves it
+ * in IDEAS, filed in `folder` when given ('' for none; left out, it keeps the one it has).
+ */
+export function moveColumn(board: Board, thread: Thread, delta: number, folder?: string) {
 	if (thread.column === 'archived') return delta < 0 && moveThread(board, thread, 'done');
 	if (thread.column === 'ideas') return delta > 0 && moveThread(board, thread, 'planned');
-	if (thread.column === 'planned' && delta < 0) return shelveThread(board, thread);
+	if (thread.column === 'planned' && delta < 0) return shelveThread(board, thread, folder);
 	const col = COLUMNS.indexOf(thread.column as (typeof COLUMNS)[number]) + delta;
 	if (col < 0 || col >= COLUMNS.length) return;
 	moveThread(board, thread, COLUMNS[col]!);
@@ -66,16 +70,20 @@ export function finishThread(board: Board, thread: Thread) {
 	board.ask(`Move #${thread.id} ${thread.title} to Done?${closes}`, () => moveThread(board, thread, 'done'));
 }
 
-/** H on a Planned thread: keep it in IDEAS, out of Planned. Like archiving, its claude window closes and its worktree goes (branch kept). */
-export const shelveThread = (board: Board, thread: Thread) =>
+/**
+ * H on a Planned thread: keep it in IDEAS, out of Planned, filed in `folder` if given (see moveColumn). Like
+ * archiving, its claude window closes and its worktree goes (branch kept).
+ */
+export const shelveThread = (board: Board, thread: Thread, folder?: string) =>
 	board.run(async () => {
 		const problem = await shelveProblem(thread, 'ideas');
 		if (problem) return board.setMessage(problem);
 		if (board.statuses()[thread.id] === 'working') return board.setMessage(`⚠ ${stillWorking(thread.id)}`);
-		board.setColumn(thread.id, 'ideas');
+		const filed = folder === undefined ? thread.folder : normalizeFolder(folder);
+		board.setColumn(thread.id, 'ideas', { folder: filed });
 		const shown = board.shownColumns().includes('ideas');
 		if (shown) board.showAtEnd('ideas');
-		board.setMessage(`Moved #${thread.id} to IDEAS${shown ? '' : ' (I shows it)'}`);
+		board.setMessage(`Moved #${thread.id} to IDEAS${filed ? `/${filed}` : ''}${shown ? '' : ' (I shows it)'}`);
 		await syncWorktree(board, { ...thread, column: 'ideas' }, thread.column);
 	}, 'checking for uncommitted changes');
 

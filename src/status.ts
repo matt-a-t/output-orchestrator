@@ -177,7 +177,7 @@ where the time goes, read the files in \`~/.local/share/output-orchestrator\` (t
 \`jq\` or a script instead of reading them whole):
 
 - **\`state.json\`**: the board as it is now. \`threads[]\` has each thread's \`id\`, \`title\`, \`plan\`, \`project\`,
-  \`column\`, \`ticket\` (\`key\`, \`url\`), \`pr\`, \`todos\`, \`origin\`, \`sessionId\`, \`createdAt\`. \`updatedAt\` is only the last change.
+  \`column\`, \`ticket\` (\`key\`, \`url\`), \`pr\`, \`todos\`, \`folder\` (an IDEAS folder path, like \`web/auth\`), \`origin\`, \`sessionId\`, \`createdAt\`. \`updatedAt\` is only the last change.
 - **\`history.jsonl\`**: one line per change in a thread's life, each \`{ts, thread, project, event, …}\`:
   \`created\` (\`title\`, \`column\`, \`plan\` true/false, \`origin\`, \`ticket\`, \`stackedOn\`), \`moved\` (\`from\`, \`to\`, columns
   including \`archived\` and \`ideas\`), \`local\` (\`on\`), \`pr\` (\`number\`, \`url\`), \`ticket\` (\`key\`), \`plan\` (the plan was edited)

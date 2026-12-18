@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Thread } from './state.js';
-import { boardOnlyMove, byPriority, forwardedMoveProblem, forwardsPorts, inCheckout, matchesSearch, planLine, threadDir, withPriority } from './threads.js';
+import { applyRequest, boardOnlyMove, byPriority, forwardedMoveProblem, forwardsPorts, inCheckout, matchesSearch, planLine, threadDir, withPriority } from './threads.js';
 import { fixture } from './testHelpers.js';
 
 const thread: Thread = {
@@ -80,4 +80,16 @@ test('the plan line skips blank lines and drops heading marks', () => {
 	assert.equal(planLine('\n# #61 Rework the keys\n\n## Context'), '#61 Rework the keys');
 	assert.equal(planLine('  \n#hashtag, not a heading\n### Plan  '), '#hashtag, not a heading');
 	assert.equal(planLine('\n\n'), '');
+});
+
+test('a folder request files the thread in a normalized folder, in any column, and none clears it', async () => {
+	const { state: initial } = fixture([{ column: 'active' }]);
+	let state = initial;
+	const store = { get: () => state, update: (fn: (s: typeof state) => typeof state) => void (state = fn(state)) };
+	const filed = await applyRequest(store, { id: 'a', op: 'folder', thread: '1', folder: ' web / auth/ ' });
+	assert.equal(filed.message, 'Filed #1 in web/auth');
+	assert.equal(state.threads[0]!.folder, 'web/auth');
+	const cleared = await applyRequest(store, { id: 'b', op: 'folder', thread: '1' });
+	assert.equal(cleared.message, 'Took #1 out of its folder');
+	assert.equal(state.threads[0]!.folder, undefined);
 });

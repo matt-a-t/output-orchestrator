@@ -7,7 +7,8 @@ import { mouse, type MouseEvent } from '../mouse.js';
 import { COLUMN_LABELS, type Column, type Thread } from '../state.js';
 import { threadWindowName } from '../tmux.js';
 import type { ClientBoard } from '../client/board.js';
-import { Card, cardHeight, cardLines, LIST_TOP, FOCUS_MIN, FOCUS_WEIGHT, LOCAL_BORDER_LINES, MIN_COLUMN_WIDTH, staleAge, rowLines as rowLinesOf } from './card.js';
+import { isFolderRow } from '../boardRules.js';
+import { Card, cardHeight, FolderLine, LIST_TOP, FOCUS_MIN, FOCUS_WEIGHT, MIN_COLUMN_WIDTH, rowGap, rowLinesOf, staleAge, type Row } from './card.js';
 import { threadRunning } from '../commands.js';
 import { containerName, portsText } from '../container.js';
 import { blockers } from '../threads.js';
@@ -67,6 +68,33 @@ export function columnLayout(count: number, width: number, cursor: number, first
 	return { first: start, widths };
 }
 
+/**
+ * Which rows of a column fit in `area` lines: from `from` (where it was scrolled to; the end if `atEnd` and it
+ * wasn't), moved just far enough to keep `cursor`'s row in view. `lines` are each row's lines with the gap under
+ * it, `gaps` that gap, which the last row shown doesn't need. The first row shown always shows, clipped if it
+ * must. An area of 0 (not measured yet) shows them all.
+ */
+export function visibleRows(lines: readonly number[], gaps: readonly number[], area: number, from: number | undefined, cursor: number | undefined, atEnd: boolean): { start: number; end: number } {
+	const count = lines.length;
+	const endFrom = (start: number) => {
+		let used = 0;
+		let end = start;
+		while (end < count && (end === start || used + lines[end]! - gaps[end]! <= area)) used += lines[end++]!;
+		return end;
+	};
+	if (area === 0 || endFrom(0) === count) return { start: 0, end: count };
+	// The furthest it scrolls: the first start that shows the last row.
+	let last = count - 1;
+	while (last > 0 && endFrom(last - 1) === count) last--;
+	let start = from ?? (atEnd ? last : 0);
+	if (cursor !== undefined) {
+		start = Math.min(start, cursor);
+		while (endFrom(start) <= cursor) start++;
+	} else if (atEnd) start = last;
+	start = Math.min(Math.max(0, start), last);
+	return { start, end: endFrom(start) };
+}
+
 /** Which of the columns `widths` describes `x` is in, or undefined past the last. */
 export function columnAt(widths: readonly number[], x: number): number | undefined {
 	let right = 0;
@@ -79,9 +107,14 @@ export function columnAt(widths: readonly number[], x: number): number | undefin
 
 type Props = {
 	board: ClientBoard;
-	// The columns shown (COLUMNS, with IDEAS and ARCHIVED while I and A show them), and each one's threads with the filter applied.
+	// The columns shown (COLUMNS, with IDEAS and ARCHIVED while I and A show them), and each one's rows with the
+	// filter applied: its threads, and in IDEAS the folders inside the one it shows first (see folderRows).
 	shown: readonly Column[];
-	columns: Thread[][];
+	columns: Row[][];
+	// The IDEAS folder the IDEAS column shows ('' for the top), or undefined while it shows every idea (a search).
+	ideasPath?: string;
+	// ⏎ or a double-click on a folder in IDEAS.
+	onOpenFolder?: (folder: string) => void;
 	// Its row is within the column.
 	cursor: Cursor;
 	setCursor: (cursor: Cursor) => void;
@@ -96,7 +129,7 @@ type Props = {
 	onPick?: (thread: Thread) => void;
 };
 
-export function Columns({ board, shown, columns, cursor, setCursor, active, unreviewed, merge, jobs, layout, onPick }: Props) {
+export function Columns({ board, shown, columns, cursor, setCursor, active, unreviewed, merge, jobs, layout, onPick, ideasPath, onOpenFolder }: Props) {
 	const { columns: width } = useWindowSize();
 	const { first: firstColumn, widths } = columnLayout(shown.length, width, cursor.col, layout.current.firstColumn);
 	layout.current.firstColumn = firstColumn;
@@ -117,24 +150,11 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 	// Lines for the cards, under the column's header and rule; a scroll bar beside them shows where a taller column is.
 	const cardArea = Math.max(0, boardHeight - (LIST_TOP - 1));
 
-	/** The slice of a column's threads that fits, keeping the cursor in view. */
-	const visibleSlice = (column: Column, threads: Thread[], cursorRow: number | undefined) => {
-		const count = threads.length;
-		// Room for the borders of the cards in Local, whether or not they're scrolled into view.
-		const lines = cardArea - LOCAL_BORDER_LINES * threads.filter(t => t.local).length;
-		const rowLines = rowLinesOf(column);
-		// The last card shown doesn't need room for the gap under it.
-		const gap = rowLines - cardHeight(column);
-		if (boardHeight === 0 || count * rowLines - gap <= lines) return { start: 0, end: count };
-		const fits = Math.max(1, Math.floor((lines + gap) / rowLines));
-		const last = count - fits;
-		let start = scrollOffsets[column] ?? (column === 'done' ? last : 0);
-		if (cursorRow !== undefined) start = Math.min(Math.max(start, cursorRow - fits + 1), cursorRow);
-		// Unless you're in it, Done shows the latest arrivals, which land at the bottom.
-		else if (column === 'done') start = last;
-		start = Math.min(Math.max(0, start), last);
-		scrollOffsets[column] = start;
-		return { start, end: start + fits };
+	/** The slice of a column's rows that fits, keeping the cursor in view. Unless you're in it, Done shows the latest arrivals, which land at the bottom. */
+	const visibleSlice = (column: Column, rows: Row[], cursorRow: number | undefined) => {
+		const slice = visibleRows(rows.map(rowLinesOf), rows.map(rowGap), boardHeight === 0 ? 0 : cardArea, scrollOffsets[column], cursorRow, column === 'done');
+		scrollOffsets[column] = slice.start;
+		return slice;
 	};
 	const columnSlice = (c: number) => visibleSlice(shown[c]!, columns[c]!, c === cursor.col ? cursor.row : undefined);
 
@@ -152,16 +172,18 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 		let top = LIST_TOP;
 		// The column's header.
 		if (y < top) return setCursor({ col, row: cursor.row });
-		// Cards in Local are taller, so count down through the ones shown.
-		const threads = columns[col]!;
+		// Cards in Local are taller, and folders shorter, so count down through the rows shown.
+		const rows = columns[col]!;
 		let r = slice.start;
-		for (; r < Math.min(slice.end, threads.length); r++) {
-			top += cardLines(threads[r]!);
+		for (; r < Math.min(slice.end, rows.length); r++) {
+			top += rowLinesOf(rows[r]!);
 			if (y < top) break;
 		}
-		const thread = r < slice.end ? threads[r] : undefined;
-		if (!thread) return;
+		const row = r < slice.end ? rows[r] : undefined;
+		if (!row) return;
 		setCursor({ col, row: r });
+		if (isFolderRow(row)) return isDoubleClick(`folder:${row.folder}`) && onOpenFolder?.(row.folder);
+		const thread = row;
 		if (!isDoubleClick(thread.id)) return;
 		if (onPick) return onPick(thread);
 		const busy = jobProblem(board, thread);
@@ -180,10 +202,14 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 		<Box ref={boardRef} flexGrow={1} overflow="hidden">
 			{onScreen.map((column, i) => {
 				const c = firstColumn + i;
-				const threads = columns[c]!;
+				const rows = columns[c]!;
 				const { start, end } = columnSlice(c);
 				const colWidth = widths[i]!;
-				const linesOf = (from: number, to: number) => threads.slice(from, to).reduce((n, t) => n + cardLines(t), 0);
+				const linesOf = (from: number, to: number) => rows.slice(from, to).reduce((n, row) => n + rowLinesOf(row), 0);
+				// In IDEAS, the folder it shows, and every idea in it (in the folders inside it too).
+				const folder = column === 'ideas' && ideasPath ? `/${ideasPath}` : '';
+				const count = rows.reduce((n, row) => n + (isFolderRow(row) ? row.count : 1), 0);
+				const flat = column === 'ideas' && ideasPath === undefined;
 				return (
 					<Box key={column} flexDirection="column" width={colWidth}>
 						{/* The header and rule never give up lines to the cards; should the cards ever overrun, the bottom one is clipped. */}
@@ -191,7 +217,8 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 							<Text bold color={c === cursor.col ? 'white' : 'gray'}>
 								{/* Arrows on the outer columns say there are more beyond them (h/l go there). */}
 								{i === 0 && firstColumn > 0 ? '‹ ' : ''}
-								{COLUMN_LABELS[column]} ({threads.length})
+								{COLUMN_LABELS[column]}
+								{folder} ({count})
 								{i === onScreen.length - 1 && c < shown.length - 1 ? ' ›' : ''}
 							</Text>
 						</Box>
@@ -200,30 +227,35 @@ export function Columns({ board, shown, columns, cursor, setCursor, active, unre
 						</Box>
 						<Box overflow="hidden">
 							<Box flexDirection="column" flexShrink={0} width={colWidth - 1}>
-								{threads.slice(start, end).map((t, i) => (
-									<Card
-										key={t.id}
-										thread={t}
-										selected={c === cursor.col && start + i === cursor.row}
-										project={board.project(t.project)}
-										live={board.liveWindows().has(threadWindowName(t.id))}
-										status={board.statuses()[t.id]}
-										resumable={!!resumeId(t)}
-										stalled={stalled(board, t)}
-										unreviewed={unreviewed.has(t.id)}
-										merge={merge[t.id]}
-										job={jobs.get(t.id)?.label}
-										blockers={blockers(board.state(), t)}
-										running={(p => !!p && threadRunning(board.runs(), p, t))(board.project(t.project))}
-										ports={portsText(board.ports().get(containerName(t)))}
-										{...contextProps(t, now)}
-										age={cardHeight(t.column) > 1 ? staleAge(t.updatedAt, now) : undefined}
-										last={start + i === end - 1}
-									/>
-								))}
+								{rows.slice(start, end).map((t, i) =>
+									isFolderRow(t) ? (
+										<FolderLine key={`folder:${t.folder}`} row={t} selected={c === cursor.col && start + i === cursor.row} last={start + i === end - 1} />
+									) : (
+										<Card
+											key={t.id}
+											thread={t}
+											selected={c === cursor.col && start + i === cursor.row}
+											project={board.project(t.project)}
+											live={board.liveWindows().has(threadWindowName(t.id))}
+											status={board.statuses()[t.id]}
+											resumable={!!resumeId(t)}
+											stalled={stalled(board, t)}
+											unreviewed={unreviewed.has(t.id)}
+											merge={merge[t.id]}
+											job={jobs.get(t.id)?.label}
+											blockers={blockers(board.state(), t)}
+											running={(p => !!p && threadRunning(board.runs(), p, t))(board.project(t.project))}
+											ports={portsText(board.ports().get(containerName(t)))}
+											{...contextProps(t, now)}
+											age={cardHeight(t.column) > 1 ? staleAge(t.updatedAt, now) : undefined}
+											last={start + i === end - 1}
+											folder={flat ? t.folder : undefined}
+										/>
+									),
+								)}
 							</Box>
-							{end - start < threads.length ? (
-								<ScrollBar total={linesOf(0, threads.length)} first={linesOf(0, start)} shown={linesOf(start, end)} height={cardArea} />
+							{end - start < rows.length ? (
+								<ScrollBar total={linesOf(0, rows.length)} first={linesOf(0, start)} shown={linesOf(start, end)} height={cardArea} />
 							) : null}
 						</Box>
 					</Box>

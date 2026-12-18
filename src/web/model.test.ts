@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Snapshot } from '../core/core.js';
 import type { Thread } from '../state.js';
 import { blockers, shownTodo } from '../boardRules.js';
-import { badge, marks, neighbours, nextLine, parseDiff, remoteUrl, threadsIn, toneOf } from './model.js';
+import { badge, columnHash, folderHash, ideaRows, marks, neighbours, nextLine, parseDiff, parseRoute, remoteUrl, threadsIn, toneOf } from './model.js';
 
 const thread = (id: string, more: Partial<Thread> = {}): Thread => ({ id, title: `t${id}`, plan: '', project: 'p', column: 'active', createdAt: '', updatedAt: '', ...more });
 
@@ -146,4 +146,42 @@ test("a git-quoted path, and one with \" b/\" in it, keep their names", () => {
 			['x b/y', 1, 0],
 		],
 	);
+});
+
+test('parseRoute reads Ideas folders from the rest of the path, and folderHash writes them', () => {
+	assert.deepEqual(parseRoute('#/active', 'pr'), { view: 'board', column: 'active', folder: '' });
+	assert.deepEqual(parseRoute('', 'pr'), { view: 'board', column: 'pr', folder: '' });
+	assert.deepEqual(parseRoute('#/ideas', 'pr'), { view: 'board', column: 'ideas', folder: '' });
+	assert.deepEqual(parseRoute('#/ideas/web/auth', 'pr'), { view: 'board', column: 'ideas', folder: 'web/auth' });
+	assert.deepEqual(parseRoute('#/ideas/web//a%20b/', 'pr'), { view: 'board', column: 'ideas', folder: 'web/a b' });
+	assert.deepEqual(parseRoute('#/ideas/100%', 'pr'), { view: 'board', column: 'ideas', folder: '100%' });
+	// Only Ideas has folders.
+	assert.deepEqual(parseRoute('#/active/web', 'pr'), { view: 'board', column: 'active', folder: '' });
+	assert.deepEqual(parseRoute('#/t/12', 'pr'), { view: 'thread', id: '12' });
+	assert.deepEqual(parseRoute('#/t/12/diff/thread', 'pr'), { view: 'diff', id: '12', kind: 'thread' });
+
+	assert.equal(folderHash(''), '#/ideas');
+	assert.equal(folderHash('web/a b'), '#/ideas/web/a%20b');
+	assert.deepEqual(parseRoute(folderHash('a#b/c?d'), 'pr'), { view: 'board', column: 'ideas', folder: 'a#b/c?d' });
+	assert.equal(columnHash('active', 'web'), '#/active');
+	assert.equal(columnHash('ideas', 'web'), '#/ideas/web');
+	assert.equal(columnHash('ideas'), '#/ideas');
+});
+
+test('ideaRows shows the folder asked for, of the project picked, falling back up once it empties', () => {
+	const s = snapshot([
+		thread('1', { column: 'ideas', folder: 'web/auth' }),
+		thread('2', { column: 'ideas', folder: 'web' }),
+		thread('3', { column: 'ideas' }),
+		thread('4', { column: 'ideas', folder: 'cli', project: 'q' }),
+		thread('5', { column: 'planned', folder: 'web/sso' }),
+	]);
+	const ids = (rows: ReturnType<typeof ideaRows>['rows']) => rows.map(r => ('id' in r ? `#${r.id}` : `${r.name}(${r.count})`));
+	assert.deepEqual(ids(ideaRows(s, null, '').rows), ['cli(1)', 'web(2)', '#3']);
+	assert.deepEqual(ids(ideaRows(s, 'p', '').rows), ['web(2)', '#3']);
+	assert.deepEqual(ideaRows(s, null, 'web').path, 'web');
+	assert.deepEqual(ids(ideaRows(s, null, 'web').rows), ['auth(1)', '#2']);
+	// Nothing's in web/sso (#5 is Planned), so Ideas shows web; nothing of q's is in web, so the top.
+	assert.equal(ideaRows(s, null, 'web/sso').path, 'web');
+	assert.equal(ideaRows(s, 'q', 'web/auth').path, '');
 });

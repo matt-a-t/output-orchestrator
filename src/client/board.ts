@@ -23,6 +23,8 @@ export type ClientUi = Omit<BoardUi, 'ask'> & {
 	ask: (question: string, yes: () => void, no?: () => void, cancel?: () => void) => void;
 	/** Open the thread's details (e, t, z) on `tab`. */
 	openDetails: (thread: Thread, tab: DetailTab) => void;
+	/** H on a Planned or IDEAS thread: ask which IDEAS folder to shelve or refile it in (see FolderPicker). */
+	pickFolder: (thread: Thread) => void;
 };
 
 /** What the client's keys and screens act on. */

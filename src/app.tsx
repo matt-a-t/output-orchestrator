@@ -18,6 +18,9 @@ import { KeysView } from './board/keysView.js';
 import { jobsWarning } from './board/jobs.js';
 import { NewThread } from './board/newThread.js';
 import { RunPicker } from './board/runPicker.js';
+import { FolderPicker } from './board/folderPicker.js';
+import type { Row } from './board/card.js';
+import { folderRows, isFolderRow, openFolder } from './boardRules.js';
 import { runTarget, type RunTarget } from './board/runs.js';
 import { killRunSessions } from './commands.js';
 import { COLUMNS, PRIORITIES, type Column, type Project, type Thread } from './state.js';
@@ -63,7 +66,7 @@ type Screen =
 	| { kind: 'import'; project: string; threads: OutsideThread[] }; // N, the threads to import
 
 /** A form over the bottom of the board, below the columns. */
-type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: RunTarget } | null;
+type Overlay = { kind: 'newThread'; project: Project } | { kind: 'run'; target: RunTarget } | { kind: 'folder'; thread: Thread } | null;
 
 const BOARD: Screen = { kind: 'board' };
 
@@ -89,6 +92,10 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 	const shownColumns: readonly Column[] = [...(showIdeas ? ['ideas' as const] : []), ...COLUMNS, ...(showArchived ? ['archived' as const] : [])];
 	const shownColumnsRef = useRef(shownColumns);
 	shownColumnsRef.current = shownColumns;
+	// The folder IDEAS shows ('' for the top, see folderRows); ⏎ on a folder opens it, esc goes back up.
+	const [ideasPath, setIdeasPath] = useState('');
+	const ideasPathRef = useRef(ideasPath);
+	ideasPathRef.current = ideasPath;
 	const [message, setMessage] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
 	const [screen, setScreen] = useState<Screen>(BOARD);
@@ -125,15 +132,33 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 
 	const visible = (t: Thread, f = filter, q = search.query, columns = shownColumns) =>
 		columns.includes(t.column) && (!f || t.project === f) && matchesSearch(t, q);
-	const columnThreads = (column: Column, f = filter, q = search.query) => byPriority(state.threads.filter(t => t.column === column && visible(t, f, q)));
+	/**
+	 * What a column shows: its threads, by priority. IDEAS shows the folders in the one it's in (the nearest still
+	 * in use, see openFolder), then the ideas filed there; a search shows every idea that matches, whatever its folder.
+	 */
+	const rowsOf = (column: Column, f = filter, q = search.query, path = ideasPath, threads = state.threads, columns = shownColumns): Row[] => {
+		const shown = threads.filter(t => t.column === column && visible(t, f, q, columns));
+		return column === 'ideas' && !q ? folderRows(shown, openFolder(shown, path)) : byPriority(shown);
+	};
+	// The IDEAS folder shown: the one asked for, or the nearest one above it still in use; undefined while a search flattens it.
+	const shownIdeasPath = search.query ? undefined : openFolder(state.threads.filter(t => t.column === 'ideas' && visible(t)), ideasPath);
 
-	const colThreads = columnThreads(shownColumns[cursor.col]!);
-	const row = Math.min(cursor.row, Math.max(0, colThreads.length - 1));
-	const selected: Thread | undefined = colThreads[row];
+	const colRows = rowsOf(shownColumns[cursor.col]!);
+	const row = Math.min(cursor.row, Math.max(0, colRows.length - 1));
+	const current = colRows[row];
+	// The thread under the cursor: none on a folder.
+	const selected: Thread | undefined = current && !isFolderRow(current) ? current : undefined;
+
+	/** Into a folder in IDEAS (⏎ or a double-click on it), or back out ('' for the top), the cursor on its first row. */
+	const goToFolder = (folder: string) => {
+		setIdeasPath(folder);
+		setCursor({ col: shownColumns.indexOf('ideas'), row: 0 });
+	};
 
 	const reorder = (thread: Thread, delta: number) => {
-		const neighbour = colThreads[row + delta];
-		if (!neighbour) return;
+		const neighbour = colRows[row + delta];
+		// Only with a thread: folders stay at the top of IDEAS.
+		if (!neighbour || isFolderRow(neighbour)) return;
 		if (reordering.current) return;
 		reordering.current = true;
 		void board
@@ -153,8 +178,8 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 			.request({ op: 'priority', thread: thread.id, priority })
 			.then(reply => {
 				if (!reply.ok) return setMessage(resultMessage(reply));
-				const column = byPriority(board.state().threads.filter(t => t.column === thread.column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)));
-				setCursor({ col: cursor.col, row: Math.max(0, column.findIndex(t => t.id === thread.id)) });
+				const column = rowsOf(thread.column, filterRef.current, searchRef.current, ideasPathRef.current, board.state().threads, shownColumnsRef.current);
+				setCursor({ col: cursor.col, row: Math.max(0, column.findIndex(r => !isFolderRow(r) && r.id === thread.id)) });
 				setMessage(`#${thread.id} is ${priority} priority`);
 			})
 			.finally(() => (reordering.current = false));
@@ -201,11 +226,18 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 		shown: () => connection.snapshot().state.threads.filter(t => visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)),
 		shownColumns: () => shownColumnsRef.current,
 		openDetails: (thread, tab) => setScreen({ kind: 'details', threadId: thread.id, tab }),
-		showAtEnd: column =>
-			setCursor({
-				col: shownColumnsRef.current.indexOf(column),
-				row: connection.snapshot().state.threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current)).length,
-			}),
+		pickFolder: thread => setOverlay({ kind: 'folder', thread }),
+		showAtEnd: column => {
+			const threads = connection.snapshot().state.threads;
+			const shownThreads = threads.filter(t => t.column === column && visible(t, filterRef.current, searchRef.current, shownColumnsRef.current));
+			// Shelved in IDEAS, the thread is the last there (setColumn puts it at the end): show it in its folder.
+			const last = column === 'ideas' && !searchRef.current ? shownThreads.at(-1) : undefined;
+			if (last) ideasPathRef.current = last.folder ?? '';
+			if (last) setIdeasPath(ideasPathRef.current);
+			const rows = rowsOf(column, filterRef.current, searchRef.current, ideasPathRef.current, threads, shownColumnsRef.current);
+			const at = last ? rows.findIndex(r => !isFolderRow(r) && r.id === last.id) : -1;
+			setCursor({ col: shownColumnsRef.current.indexOf(column), row: at === -1 ? rows.length : at });
+		},
 	};
 	const board = clientBoard(connection, ui);
 	const { run } = board;
@@ -250,9 +282,9 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 		}, 'looking for threads');
 
 	/** Where the thread is shown with `f` as the filter and `q` as the search: its column, and its row there. */
-	const positionOf = (thread: Thread, f: string | null, q = search.query) => {
+	const positionOf = (thread: Thread, f: string | null, q = search.query, path = ideasPath) => {
 		const col = shownColumns.indexOf(thread.column);
-		return { col, row: columnThreads(thread.column, f, q).indexOf(thread) };
+		return { col, row: rowsOf(thread.column, f, q, path).indexOf(thread) };
 	};
 
 	/** Jump to the column/row a thread is shown at, clearing the filter and search if they hide it. */
@@ -260,9 +292,12 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 		if (!shownColumns.includes(thread.column)) return false;
 		const shown = filter && filter !== thread.project ? null : filter;
 		const query = matchesSearch(thread, search.query) ? search.query : '';
+		// An idea is shown in its folder.
+		const path = thread.column === 'ideas' ? (thread.folder ?? '') : ideasPath;
 		setFilter(shown);
 		search.set(query);
-		setCursor(positionOf(thread, shown, query));
+		setIdeasPath(path);
+		setCursor(positionOf(thread, shown, query, path));
 		return true;
 	};
 
@@ -308,6 +343,7 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 				if (pickingThread) showThread(pickingThread);
 				return setMessage('Cancelled');
 			}
+			if (key.return && current && isFolderRow(current)) return goToFolder(current.folder);
 			if (key.return) return selected && pickBlocker(pickingThread, selected);
 			if (!/^[hjkl]$/.test(input) && !key.leftArrow && !key.rightArrow && !key.upArrow && !key.downArrow) return;
 		}
@@ -315,6 +351,13 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 		// The oo server, and with it every thread's claude and the board's background work, runs on.
 		if (input === 'q') return ask('Quit? (the oo server runs on)', exit);
 		if (input === 'Q') return void run(quitClosingWindows, 'listing windows');
+		// esc in an IDEAS folder goes up a level, the cursor on the folder it came out of.
+		if (key.escape && shownColumns[cursor.col] === 'ideas' && shownIdeasPath) {
+			const up = shownIdeasPath.split('/').slice(0, -1).join('/');
+			setIdeasPath(up);
+			const rows = rowsOf('ideas', filter, search.query, up);
+			return setCursor({ col: cursor.col, row: Math.max(0, rows.findIndex(r => isFolderRow(r) && r.folder === shownIdeasPath)) });
+		}
 		// esc drops the search, then the project filter.
 		if (key.escape && (search.query || filter)) {
 			const f = search.query ? filter : null;
@@ -327,8 +370,9 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 		if (input === '/') return search.open();
 		if (input === 'h' || key.leftArrow) return setCursor({ col: loop(cursor.col, -1, shownColumns.length), row });
 		if (input === 'l' || key.rightArrow) return setCursor({ col: loop(cursor.col, 1, shownColumns.length), row });
-		if (input === 'j' || key.downArrow) return setCursor({ col: cursor.col, row: loop(row, 1, colThreads.length) });
-		if (input === 'k' || key.upArrow) return setCursor({ col: cursor.col, row: loop(row, -1, colThreads.length) });
+		if (input === 'j' || key.downArrow) return setCursor({ col: cursor.col, row: loop(row, 1, colRows.length) });
+		if (input === 'k' || key.upArrow) return setCursor({ col: cursor.col, row: loop(row, -1, colRows.length) });
+		if (key.return && current && isFolderRow(current)) return goToFolder(current.folder);
 		if (input === 'n') return newThread();
 		if (input === 'P') return setScreen({ kind: 'projects' });
 		if (input === '?') return setScreen({ kind: 'keys' });
@@ -399,7 +443,9 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 					<Columns
 						board={board}
 						shown={shownColumns}
-						columns={shownColumns.map(column => columnThreads(column))}
+						columns={shownColumns.map(column => rowsOf(column))}
+						ideasPath={shownIdeasPath}
+						onOpenFolder={goToFolder}
 						cursor={{ col: cursor.col, row }}
 						setCursor={setCursor}
 						active={!busy && !overlay && !confirm && !search.typing}
@@ -441,6 +487,15 @@ export function App({ connection: first }: { connection: ServerConnection }) {
 				hidden={fullScreen}
 			>
 				{overlay?.kind === 'run' ? <RunPicker board={board} target={overlay.target} active={!busy} onClose={closeOverlay} /> : null}
+				{overlay?.kind === 'folder' ? (
+					<FolderPicker
+						board={board}
+						thread={overlay.thread}
+						initial={overlay.thread.folder ?? (overlay.thread.column === 'planned' ? (shownIdeasPath ?? '') : '')}
+						active={!busy}
+						onClose={closeOverlay}
+					/>
+				) : null}
 				<SearchBox search={search} />
 				{overlay?.kind === 'newThread' ? (
 					<NewThread board={board} project={overlay.project} active={!busy} onClose={closeOverlay} />

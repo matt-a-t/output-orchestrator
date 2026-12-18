@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { Box, renderToString } from 'ink';
 import { fakeClientBoard, fixture } from '../testHelpers.js';
 import { CARD_HEIGHT, FOCUS_MIN, LIST_TOP, MIN_COLUMN_WIDTH, rowLines } from './card.js';
-import { columnAt, columnLayout, Columns, newColumnsLayout } from './columns.js';
+import { columnAt, columnLayout, Columns, newColumnsLayout, visibleRows } from './columns.js';
+import { folderRows } from '../boardRules.js';
 
 const sum = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
 
@@ -128,4 +129,50 @@ test("a title cut short in another column shows in full in the cursor's", () => 
 		// Past the first column's width when that's the narrow one.
 		assert.equal(at >= (col === 0 ? wide! : narrow!), col === 1, `in the cursor's column (${col}): ${line}`);
 	}
+});
+
+test('visibleRows fits rows of any height, keeps the cursor in view and scrolls Done to its end', () => {
+	// Cards of five lines with a gap of one, and a folder of two.
+	const lines = [2, 2, 5, 5, 5, 5];
+	const gaps = [1, 1, 1, 1, 1, 1];
+	assert.deepEqual(visibleRows(lines, gaps, 0, undefined, 0, false), { start: 0, end: 6 }, 'unmeasured: all');
+	assert.deepEqual(visibleRows(lines, gaps, 23, undefined, 0, false), { start: 0, end: 6 }, 'all fit without the last gap');
+	assert.deepEqual(visibleRows(lines, gaps, 13, undefined, 0, false), { start: 0, end: 4 });
+	assert.deepEqual(visibleRows(lines, gaps, 13, 0, 5, false), { start: 4, end: 6 }, 'just far enough for the cursor');
+	assert.deepEqual(visibleRows(lines, gaps, 13, 3, 1, false), { start: 1, end: 4 }, 'back up to it');
+	assert.deepEqual(visibleRows(lines, gaps, 13, undefined, undefined, true), { start: 4, end: 6 }, 'the end');
+	assert.deepEqual(visibleRows(lines, gaps, 3, undefined, 2, false), { start: 2, end: 3 }, 'one too tall still shows');
+});
+
+test('IDEAS shows its folders as one line each, and its path and every idea in its header', () => {
+	const { state } = fixture([
+		{ column: 'ideas', folder: 'web/auth', title: 'login' },
+		{ column: 'ideas', folder: 'web/api', title: 'rate limits' },
+		{ column: 'ideas', folder: 'web', title: 'favicon' },
+	]);
+	const board = fakeClientBoard(state);
+	const out = renderToString(
+		<Box flexDirection="column" height={20}>
+			<Columns
+				board={board}
+				shown={['ideas']}
+				columns={[folderRows(state.threads, 'web')]}
+				ideasPath="web"
+				cursor={{ col: 0, row: 0 }}
+				setCursor={() => {}}
+				active={false}
+				unreviewed={new Set()}
+				merge={{}}
+				jobs={new Map()}
+				layout={{ current: newColumnsLayout() }}
+			/>
+		</Box>,
+		{ columns: 80 },
+	);
+	const lines = out.split('\n');
+	assert.match(lines[0]!, /IDEAS\/web \(3\)/);
+	assert.match(lines[LIST_TOP - 1]!, /▸ api \(1\)/);
+	assert.match(lines[LIST_TOP + 1]!, /▸ auth \(1\)/);
+	assert.match(lines[LIST_TOP + 3]!, /#3\b/);
+	assert.match(lines[LIST_TOP + 4]!, /favicon/);
 });

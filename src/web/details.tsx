@@ -2,7 +2,7 @@
 // buttons), a comment for its claude, its checkpoints, messages and plan.
 
 import { useState } from 'preact/hooks';
-import { senderLabel, shownTodo, TODO_MARKS, todoProgress, undelivered } from '../boardRules.js';
+import { folders, normalizeFolder, senderLabel, shownTodo, TODO_MARKS, todoProgress, undelivered } from '../boardRules.js';
 import type { Snapshot } from '../core/core.js';
 import type { Thread } from '../state.js';
 import { threadHash, type Run } from './nav.js';
@@ -16,6 +16,14 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 	const waiting = undelivered(inbox).length;
 	const merge = snapshot.merge[t.id];
 	const job = snapshot.jobs.get(t.id);
+	// The folder ‹ Ideas files a Planned thread in, or Save refiles an idea in: as the Folder field has it.
+	const [folder, setFolder] = useState(t.folder ?? '');
+	const [folderOf, setFolderOf] = useState({ id: t.id, folder: t.folder });
+	if (folderOf.id !== t.id || folderOf.folder !== t.folder) {
+		// Another thread, or this one refiled: start again from where it is.
+		setFolderOf({ id: t.id, folder: t.folder });
+		setFolder(t.folder ?? '');
+	}
 	const status = [b.meaning, job && `⟳ ${job.label}`, snapshot.unreviewed.has(t.id) && 'changes to review'].filter(Boolean).join(' · ');
 	return (
 		<article class="details">
@@ -24,6 +32,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 			</h1>
 			<p class="sub">
 				{t.project} · {COLUMN_NAMES[t.column]}
+				{t.folder ? ` · ${t.folder}/` : ''}
 				{t.local ? ' · Local' : ''}
 				{t.branch ? ` · ${t.branch}` : ''}
 			</p>
@@ -42,7 +51,8 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 				)}
 			</p>
 
-			<Actions snapshot={snapshot} thread={t} run={run} />
+			{(t.column === 'ideas' || t.column === 'planned') && <FolderField snapshot={snapshot} thread={t} run={run} folder={folder} setFolder={setFolder} />}
+			<Actions snapshot={snapshot} thread={t} run={run} folder={folder} />
 			<RemoteLink snapshot={snapshot} thread={t} />
 			<CommentBox thread={t} run={run} open={claudeOpen(snapshot, t)} />
 
@@ -95,7 +105,7 @@ export function Details({ snapshot, thread: t, run }: { snapshot: Snapshot; thre
 }
 
 /** What the terminal's keys do on a thread, as the buttons that make sense for where it is. */
-function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thread; run: Run }) {
+function Actions({ snapshot, thread: t, run, folder }: { snapshot: Snapshot; thread: Thread; run: Run; folder: string }) {
 	const { left, right } = neighbours(t.column);
 	const working = claudeWorking(snapshot, t);
 	const todos = t.todos ?? [];
@@ -121,7 +131,8 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 			)}
 			{t.branch && <a class="button" href={`${threadHash(t.id)}/diff/thread`}>Thread diff</a>}
 			{left && (
-				<button onClick={send({ op: 'moveColumn', thread: t.id, delta: -1 })}>
+				// Shelving it files it in the Folder field's folder ('' for none), as H's picker does in the terminal.
+				<button onClick={send({ op: 'moveColumn', thread: t.id, delta: -1, ...(left === 'ideas' && { folder: normalizeFolder(folder) ?? '' }) })}>
 					‹ {COLUMN_NAMES[left]}
 				</button>
 			)}
@@ -174,6 +185,40 @@ function Actions({ snapshot, thread: t, run }: { snapshot: Snapshot; thread: Thr
 				</button>
 			)}
 		</fieldset>
+	);
+}
+
+/**
+ * The IDEAS folder it's filed in (web/auth), typed or picked from the ones in use. On an idea Save refiles it there;
+ * on a Planned thread ‹ Ideas shelves it there.
+ */
+function FolderField({ snapshot, thread: t, run, folder, setFolder }: { snapshot: Snapshot; thread: Thread; run: Run; folder: string; setFolder: (folder: string) => void }) {
+	const [saving, setSaving] = useState(false);
+	const id = `folder-${t.id}`;
+	const idea = t.column === 'ideas';
+	const changed = (normalizeFolder(folder) ?? '') !== (t.folder ?? '');
+	const save = async (e: Event) => {
+		e.preventDefault();
+		if (!idea || !changed) return;
+		setSaving(true);
+		await run({ op: 'folder', thread: t.id, folder: normalizeFolder(folder) });
+		setSaving(false);
+	};
+	return (
+		<form class="folder-field" onSubmit={save}>
+			<label for={id}>{idea ? 'Folder' : 'Folder ‹ Ideas files it in'}</label>
+			<input id={id} list={`${id}-list`} value={folder} placeholder="none" autocapitalize="off" autocomplete="off" onInput={e => setFolder((e.target as HTMLInputElement).value)} />
+			<datalist id={`${id}-list`}>
+				{folders(snapshot.state.threads).map(f => (
+					<option value={f} />
+				))}
+			</datalist>
+			{idea && (
+				<button class="primary" type="submit" disabled={saving || !changed}>
+					{saving ? 'Saving…' : 'Save'}
+				</button>
+			)}
+		</form>
 	);
 }
 

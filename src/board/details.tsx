@@ -251,6 +251,7 @@ function Overview({ board, state, thread: t, draft, field, edit, merge }: { boar
 	const rows = (
 		[
 			['column', `${COLUMN_LABELS[t.column]}${t.local ? ` (in ${LOCAL_LABEL}${local})` : ''}`],
+			t.folder && ['folder', t.folder],
 			['claude', <Text color={claudeColor}>{claudeLabel}</Text>],
 			t.ticket && [
 				'ticket',
