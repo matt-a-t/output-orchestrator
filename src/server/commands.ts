@@ -36,7 +36,8 @@ export type Command =
 	// The keys on a thread: ⏎, w, H/L (into PR, opening its PR as openPr does), F, x, o, u.
 	| { op: 'open'; thread: string }
 	| { op: 'wake'; thread: string }
-	| { op: 'moveColumn'; thread: string; delta: -1 | 1 }
+	// folder: where H files a Planned thread it shelves in IDEAS ('' for none; left out, the one it has).
+	| { op: 'moveColumn'; thread: string; delta: -1 | 1; folder?: string }
 	| { op: 'finish'; thread: string }
 	| { op: 'archive'; thread: string }
 	| { op: 'toggleLocal'; thread: string }
@@ -228,7 +229,7 @@ export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, {
 	open: { run: (board, { thread }) => onKey(board, thread, openThread) },
 	wake: { run: (board, { thread }) => onKey(board, thread, wake) },
 	moveColumn: {
-		run: (board, { thread: id, delta }, asking) =>
+		run: (board, { thread: id, delta, folder }, asking) =>
 			onKey(
 				board,
 				id,
@@ -236,7 +237,7 @@ export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, {
 					const index = (COLUMNS as readonly Column[]).indexOf(thread.column);
 					// Into PR opens its PR (moveThread refuses it).
 					if (index !== -1 && COLUMNS[index + delta] === 'pr') return openPrWith(board, thread, asking);
-					return moveColumn(board, thread, delta);
+					return moveColumn(board, thread, delta, folder);
 				},
 				{ hidden: true },
 			),
