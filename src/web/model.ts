@@ -1,12 +1,13 @@
 // What the page shows of the board, worked out from the snapshot: pure, so it's tested in node like the rest. The
 // rules it shares with the terminal's board (columns, badges, blockers, checkpoints) are boardRules.ts's.
 
-import { blockers, byPriority, claudeStateOf, CLAUDE_MARKS, COLUMNS, isStalled, planLine, shownTodo, threadWindowName, TODO_MARKS, todoProgress, undelivered, type ClaudeState, type Column } from '../boardRules.js';
+import { ALL_COLUMNS, blockers, byPriority, claudeStateOf, CLAUDE_MARKS, COLUMNS, folderRows, isStalled, normalizeFolder, openFolder, planLine, shownTodo, threadWindowName, TODO_MARKS, todoProgress, undelivered, type ClaudeState, type Column, type FolderRow } from '../boardRules.js';
 import type { Snapshot } from '../core/core.js';
 import { messageColor } from '../errors.js';
 import type { PrStatus } from '../prHost.js';
 import type { Thread } from '../state.js';
 import { splitPatch } from '../viewerModel.js';
+import type { DiffKind } from './nav.js';
 
 export const COLUMN_NAMES: Record<Column, string> = {
 	ideas: 'Ideas',
@@ -87,6 +88,43 @@ export function nextLine(t: Thread): string {
 export function threadsIn(snapshot: Snapshot, column: Column, project: string | null): Thread[] {
 	return byPriority(snapshot.state.threads.filter(t => t.column === column && (!project || t.project === project)));
 }
+
+/** What the Ideas tab shows in the folder `path` asks for ('' for the top), of `project` if one is picked: the folder
+ * it's really in (the nearest one above that's still in use, once `path` empties), its subfolders, then its ideas. */
+export function ideaRows(snapshot: Snapshot, project: string | null, path: string): { path: string; rows: (Thread | FolderRow)[] } {
+	const threads = snapshot.state.threads.filter(t => !project || t.project === project);
+	const open = openFolder(threads, path);
+	return { path: open, rows: folderRows(threads, open) };
+}
+
+// Where the page is: the URL's hash (#/active, #/ideas/web/auth, #/t/12, #/t/12/diff/step).
+
+export type Route = { view: 'board'; column: Column; folder: string } | { view: 'thread'; id: string } | { view: 'diff'; id: string; kind: DiffKind };
+
+/** The route `hash` names; a board hash with no column is `fallback`'s. Only Ideas has folders: the rest of its path. */
+export function parseRoute(hash: string, fallback: Column): Route {
+	const [first, second, third, fourth, ...rest] = hash.replace(/^#\/?/, '').split('/');
+	if (first === 't' && second && third === 'diff') return { view: 'diff', id: decodeURIComponent(second), kind: fourth === 'thread' ? 'thread' : 'step' };
+	if (first === 't' && second) return { view: 'thread', id: decodeURIComponent(second) };
+	const column = ALL_COLUMNS.find(c => c === first) ?? fallback;
+	const folder = column === 'ideas' ? normalizeFolder([second, third, fourth, ...rest].filter(s => s !== undefined).map(safeDecode).join('/')) : undefined;
+	return { view: 'board', column, folder: folder ?? '' };
+}
+
+/** A hand-typed hash's stray % isn't worth an error page. */
+function safeDecode(segment: string): string {
+	try {
+		return decodeURIComponent(segment);
+	} catch {
+		return segment;
+	}
+}
+
+/** The hash of the Ideas tab open at the folder `path` ('' for the top), each segment encoded and the slashes kept. */
+export const folderHash = (path: string) => (path ? `#/ideas/${path.split('/').map(encodeURIComponent).join('/')}` : '#/ideas');
+
+/** A column's hash; a thread's own column, for going up from it, opens an idea's folder. */
+export const columnHash = (column: Column, folder?: string) => (column === 'ideas' ? folderHash(folder ?? '') : `#/${column}`);
 
 /**
  * Where the Claude app opens the thread's claude through Remote Control, if it has a connection (see remotes). Only

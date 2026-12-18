@@ -79,7 +79,8 @@ new path, or none), and on an idea, which to move it to. IDEAS shows the folders
 each holds: `⏎` opens one and `esc` goes back up, and a search shows every matching idea whatever its folder. A
 folder exists only while an idea is filed in it, and a thread keeps its folder when it goes back to Planned and on
 through the board (its details show it). `oo thread folder [id] (<path> | --clear)` files threads from the shell, and
-`oo thread list --folder <path>` lists a folder's.
+`oo thread list --folder <path>` lists a folder's. On the web page, the Ideas tab opens folders the same way, and a
+Planned thread's or an idea's page has a Folder field: `‹ Ideas` shelves the thread there, Save refiles an idea.
 
 Leaving Planned (or opening a thread) gives it its own worktree and branch (`av-123-<title>` from its ticket, or `oo/<title>` without one),
 under `~/.local/share/output-orchestrator/worktrees/`, and claude runs there. If a thread in

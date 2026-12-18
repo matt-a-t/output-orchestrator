@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Snapshot } from '../core/core.js';
-import { ALL_COLUMNS, COLUMNS, hidden, type Column } from '../boardRules.js';
+import { ALL_COLUMNS, COLUMNS, hidden, isFolderRow, type Column, type FolderRow } from '../boardRules.js';
 import { resultMessage } from '../errors.js';
 import type { Thread } from '../state.js';
 import type { Asking, Channel, Waiting } from './channel.js';
@@ -15,19 +15,9 @@ import { DiffView } from './diff.js';
 import { EditSheet } from './forms.js';
 import { go, threadHash, type DiffKind, type Run } from './nav.js';
 import { Notice } from './ui.js';
-import { badge, COLUMN_NAMES, marks, nextLine, threadsIn, toneOf, type Tone } from './model.js';
+import { badge, columnHash, COLUMN_NAMES, folderHash, ideaRows, marks, nextLine, parseRoute, threadsIn, toneOf, type Route, type Tone } from './model.js';
 
-// Where the page is.
-
-type Route = { view: 'board'; column: Column } | { view: 'thread'; id: string } | { view: 'diff'; id: string; kind: DiffKind };
-
-function parseRoute(hash: string): Route {
-	const [, first, second, third, fourth] = hash.replace(/^#/, '').split('/');
-	if (first === 't' && second && third === 'diff') return { view: 'diff', id: decodeURIComponent(second), kind: fourth === 'thread' ? 'thread' : 'step' };
-	if (first === 't' && second) return { view: 'thread', id: decodeURIComponent(second) };
-	const column = ALL_COLUMNS.find(c => c === first);
-	return { view: 'board', column: column ?? lastColumn() };
-}
+// Where the page is (model.ts's parseRoute), and what's kept between visits.
 
 const COLUMN_KEY = 'oo-column';
 const PROJECT_KEY = 'oo-project';
@@ -55,9 +45,9 @@ function lastColumn(): Column {
 }
 
 function useRoute(): Route {
-	const [route, setRoute] = useState(() => parseRoute(location.hash));
+	const [route, setRoute] = useState(() => parseRoute(location.hash, lastColumn()));
 	useEffect(() => {
-		const changed = () => setRoute(parseRoute(location.hash));
+		const changed = () => setRoute(parseRoute(location.hash, lastColumn()));
 		addEventListener('hashchange', changed);
 		return () => removeEventListener('hashchange', changed);
 	}, []);
@@ -133,7 +123,7 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 	let body: ComponentChildren;
 	if (state === 'unauthorized') body = <Notice title="Not signed in">Open the link <code>oo web</code> prints on your computer, then come back.</Notice>;
 	else if (!snapshot) body = <Notice title={state === 'closed' ? 'Can’t reach oo' : 'Connecting…'}>{state === 'closed' ? 'Is oo server running? Trying again…' : ''}</Notice>;
-	else if (route.view === 'board') body = <Board snapshot={snapshot} column={route.column} project={project} />;
+	else if (route.view === 'board') body = <Board snapshot={snapshot} column={route.column} folder={route.folder} project={project} />;
 	else {
 		const thread = snapshot.state.threads.find(t => t.id === route.id);
 		if (!thread) body = <Notice title={`No thread #${route.id}`}>It may have been archived.</Notice>;
@@ -143,7 +133,8 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 
 	const projects = snapshot?.state.projects.map(p => p.name) ?? [];
 	const back = route.view !== 'board';
-	const up = route.view === 'diff' ? threadHash(route.id) : `#/${(route.view === 'thread' && snapshot?.state.threads.find(t => t.id === route.id)?.column) || lastColumn()}`;
+	const upThread = route.view === 'thread' ? snapshot?.state.threads.find(t => t.id === route.id) : undefined;
+	const up = route.view === 'diff' ? threadHash(route.id) : upThread ? columnHash(upThread.column, upThread.folder) : columnHash(lastColumn());
 	return (
 		<div class="app">
 			<header class="top">
@@ -185,14 +176,16 @@ export function App({ connection, channel }: { connection: Connection; channel: 
 
 // The board: tabs for the columns, one column's cards at a time; swipe to the next.
 
-function Board({ snapshot, column, project }: { snapshot: Snapshot; column: Column; project: string | null }) {
+function Board({ snapshot, column, folder, project }: { snapshot: Snapshot; column: Column; folder: string; project: string | null }) {
 	const [showHidden, setShowHidden] = useState(hidden(column));
 	const columns: readonly Column[] = showHidden ? ALL_COLUMNS : COLUMNS;
-	const threads = threadsIn(snapshot, column, project);
+	// Ideas shows a folder at a time, its subfolders first; the other columns, all their threads.
+	const ideas = column === 'ideas' ? ideaRows(snapshot, project, folder) : undefined;
+	const rows: (Thread | FolderRow)[] = ideas ? ideas.rows : threadsIn(snapshot, column, project);
 	const swipe = useSwipe(delta => {
 		const at = columns.indexOf(column);
 		const next = columns[at + delta];
-		if (next) go(`#/${next}`);
+		if (next) go(columnHash(next));
 	});
 	const tabs = useRef<HTMLElement>(null);
 	useEffect(() => tabs.current?.querySelector('.current')?.scrollIntoView({ inline: 'center', block: 'nearest' }), [column]);
@@ -200,7 +193,7 @@ function Board({ snapshot, column, project }: { snapshot: Snapshot; column: Colu
 		<>
 			<nav class="tabs" ref={tabs}>
 				{columns.map(c => (
-					<a href={`#/${c}`} class={c === column ? 'current' : ''} aria-current={c === column ? 'page' : undefined}>
+					<a href={columnHash(c)} class={c === column ? 'current' : ''} aria-current={c === column ? 'page' : undefined}>
 						{COLUMN_NAMES[c]}
 						<span class="count">{threadsIn(snapshot, c, project).length}</span>
 					</a>
@@ -209,13 +202,44 @@ function Board({ snapshot, column, project }: { snapshot: Snapshot; column: Colu
 					{showHidden ? 'Less' : 'More'}
 				</button>
 			</nav>
+			{ideas?.path && <Breadcrumb path={ideas.path} />}
 			<ul class="cards" {...swipe}>
-				{threads.length === 0 && <li class="empty">Nothing in {COLUMN_NAMES[column]}</li>}
-				{threads.map(t => (
-					<Card snapshot={snapshot} thread={t} />
-				))}
+				{rows.length === 0 && <li class="empty">Nothing in {COLUMN_NAMES[column]}</li>}
+				{rows.map(row => (isFolderRow(row) ? <FolderLink row={row} /> : <Card snapshot={snapshot} thread={row} />))}
 			</ul>
 		</>
+	);
+}
+
+/** Where in Ideas the tab is: Ideas › web › auth, each but the last a link up to it. */
+function Breadcrumb({ path }: { path: string }) {
+	const segments = path.split('/');
+	return (
+		<nav class="crumbs" aria-label="Folder">
+			<a href={folderHash('')}>Ideas</a>
+			{segments.map((name, i) => {
+				const here = segments.slice(0, i + 1).join('/');
+				return (
+					<>
+						<span class="sep">›</span>
+						{i === segments.length - 1 ? <span aria-current="page">{name}</span> : <a href={folderHash(here)}>{name}</a>}
+					</>
+				);
+			})}
+		</nav>
+	);
+}
+
+/** A folder inside the one Ideas is showing, with how many ideas it holds (nested ones too). */
+function FolderLink({ row }: { row: FolderRow }) {
+	return (
+		<li>
+			<a class="card folder" href={folderHash(row.folder)}>
+				<span class="folder-mark">▸</span>
+				<span class="title">{row.name}</span>
+				<span class="count">{row.count}</span>
+			</a>
+		</li>
 	);
 }
 
