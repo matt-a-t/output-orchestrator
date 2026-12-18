@@ -216,6 +216,7 @@ export const OPS: { [K in ServerRequest['op']]: OpEntry<Extract<ServerRequest, {
 	plan: QUEUED,
 	ticket: QUEUED,
 	priority: QUEUED,
+	folder: QUEUED,
 	draft: QUEUED,
 	todos: QUEUED,
 	todo: QUEUED,

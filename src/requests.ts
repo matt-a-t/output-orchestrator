@@ -26,6 +26,8 @@ export type Request =
 	// Set or replace the thread's ticket, or with null clear it; the branch follows it while that's safe (see renameBranch).
 	| { id: string; op: 'ticket'; thread: string; ticket: TicketRequest | null }
 	| { id: string; op: 'priority'; thread: string; priority: Priority }
+	// File the thread in an IDEAS folder (normalized, see normalizeFolder), or with none, take it out of its folder.
+	| { id: string; op: 'folder'; thread: string; folder?: string }
 	// Save (or with null, clear) the messages the commit and PR forms open with; one left out stays as it is.
 	| { id: string; op: 'draft'; thread: string; commit?: string | null; pr?: { title: string; body: string } | null }
 	| { id: string; op: 'todos'; thread: string; items: TodoItem[] }
@@ -108,7 +110,7 @@ function fresh(dir: string, now: number): boolean {
 	}
 }
 
-const REQUEST_OPS = ['add', 'move', 'local', 'pr', 'plan', 'ticket', 'priority', 'draft', 'todos', 'todo', 'send', 'delivered', 'block', 'unblock'] as const;
+const REQUEST_OPS = ['add', 'move', 'local', 'pr', 'plan', 'ticket', 'priority', 'folder', 'draft', 'todos', 'todo', 'send', 'delivered', 'block', 'unblock'] as const;
 // Doesn't compile if an op is missing above: the board would refuse its requests as unknown.
 const allOps: [Exclude<Request['op'], (typeof REQUEST_OPS)[number]>] extends [never] ? true : never = true;
 void allOps;

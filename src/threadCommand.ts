@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { errorMessage, resultMessage, unknownProject } from './errors.js';
 import { boardRunning, sendRequest, type DistributiveOmit, type Request, type Response } from './requests.js';
 import { ALL_COLUMNS, COLUMN_LABELS, DATA_DIR, hidden, LOCAL_LABEL, loadState, PRIORITIES, PRIORITY_MARKS, saveState, TODO_MARKS, TODO_STATUSES, UNVERIFIED_SENDER, type Column, type Priority, type Project, type State, type Thread, type Todo, type TodoStatus } from './state.js';
+import { inFolder, normalizeFolder } from './boardRules.js';
 import { applyRequest, blockers, followUps, inDir, merged, nextTodo, priorityOf, threadDir, todoProgress, todosDone, messagesPrompt, senderLabel, undelivered, type Store, type TodoItem } from './threads.js';
 import { contextUse, describeContext, worthFreshStart } from './transcripts.js';
 import { sanitize } from './sanitize.js';
@@ -14,7 +15,8 @@ export const THREAD_USAGE = `  oo thread add <title> [--project <name>] [--plan-
                               new Planned thread; prints its id (--plan-file - reads the plan from stdin)
                               --ticket: the Jira key (AV-123, or 123 for the project's prefix) or GitHub issue (#45) it's for
                               --from: build on that thread's branch, blocked by it until it lands (its project by default)
-  oo thread list [--json] [--project <name>] [--column <column>]
+  oo thread list [--json] [--project <name>] [--column <column>] [--folder <path>]
+                              --folder: threads filed in that folder or one inside it
   oo thread show [id] [--json]
   oo thread move [id] <column>
                               columns: ${ALL_COLUMNS.join(', ')}
@@ -36,6 +38,9 @@ export const THREAD_USAGE = `  oo thread add <title> [--project <name>] [--plan-
                               the summary is the thread's title unless given
   oo thread priority [id] <${PRIORITIES.join('|')}>
                               high threads sit at the top of their column on the board, low ones at the bottom
+  oo thread folder [id] (<path> | --clear)
+                              file the thread in a folder (web/auth), which IDEAS groups it by, or take it out of its folder.
+                              It keeps its folder through the board. Any thread's, so the backlog can be sorted in bulk
   oo thread todo [id] set --file <path>|-
                               replace the thread's checkpoints, one per line (items already on it keep their status).
                               Start a line "after merge:" for one that waits for the PR to merge (deploying, prod queries, docs);
@@ -57,8 +62,8 @@ export const THREAD_USAGE = `  oo thread add <title> [--project <name>] [--plan-
   oo thread draft [id] pr [--title <title>] --body-file <path>|-
                               save the commit message (or PR title and description) the board's form opens with,
                               instead of claude drafting one then; it's cleared once used. No --title: the thread's
-  Inside a thread's claude, id defaults to that thread, and it can change only that one: others it can only
-  message, without --wake. The project defaults to the one you're in.`;
+  Inside a thread's claude, id defaults to that thread, and it can change only that one (but any thread's folder):
+  others it can only message, without --wake. The project defaults to the one you're in.`;
 
 /** What the command runs against; tests swap these out. */
 export type Context = { cwd: string; env: NodeJS.ProcessEnv; dir: string; stdin: () => string };
@@ -189,6 +194,7 @@ export function containerLine(project: Project | undefined, t: Thread, published
 function details(state: State, t: Thread, container?: string): string {
 	const lines = [`#${t.id} ${t.title}`, `column:  ${where(t)}`, `project: ${t.project}`];
 	if (t.priority) lines.push(`priority: ${t.priority}`);
+	if (t.folder) lines.push(`folder:  ${t.folder}`);
 	for (const b of blockers(state, t)) lines.push(`blocked: #${b.id} ${b.title} (${where(b)})`);
 	if (t.ticket) lines.push(`ticket:  ${t.ticket.key}${t.ticket.url ? ` ${t.ticket.url}` : ''}`);
 	if (t.branch) lines.push(`branch:  ${t.branch}${t.base ? ` (from ${t.base})` : ''}`);
@@ -233,14 +239,18 @@ async function run(args: string[], ctx: Context): Promise<number> {
 		return 0;
 	}
 	if (sub === 'list') {
-		const { positional, flag, has } = parseArgs(rest, ['project', 'column'], ['json']);
+		const { positional, flag, has } = parseArgs(rest, ['project', 'column', 'folder'], ['json']);
 		if (positional.length) throw new UsageError(`Unexpected ${positional[0]}`);
 		const project = flag('project');
 		if (project) resolveProject(state, ctx.cwd, project);
 		const column = flag('column') && parseColumn(flag('column')!);
+		const folder = flag('folder') === undefined ? undefined : (normalizeFolder(flag('folder')) ?? '');
 		// Archived threads only when asked for.
 		const threads = state.threads.filter(
-			t => (column ? t.column === column : t.column !== 'archived') && (!project || t.project === project),
+			t =>
+				(column ? t.column === column : t.column !== 'archived') &&
+				(!project || t.project === project) &&
+				(folder === undefined || (folder ? inFolder(t.folder, folder) : !t.folder)),
 		);
 		console.log(has('json') ? JSON.stringify(threads, null, 2) : threads.map(t => summary(state, t)).join('\n'));
 		return 0;
@@ -348,6 +358,19 @@ async function run(args: string[], ctx: Context): Promise<number> {
 		if (!PRIORITIES.includes(priority as Priority)) throw new UsageError(`Unknown priority "${priority}"; one of ${PRIORITIES.join(', ')}`);
 		const thread = ownThreadOnly(state, resolveThreadId(state, positional.length === 2 ? positional[0] : undefined, ctx.env, ctx.cwd), ctx);
 		return report(await change({ op: 'priority', thread, priority: priority as Priority }, ctx));
+	}
+	if (sub === 'folder') {
+		const usage = 'oo thread folder [id] (<path> | --clear)';
+		const { positional, has } = parseArgs(rest, [], ['clear']);
+		const clear = has('clear');
+		// Like priority, the last positional is the path, and one before it the thread; --clear takes only the thread.
+		const max = clear ? 1 : 2;
+		if (positional.length > max || (!clear && !positional.length)) throw new UsageError(usage);
+		const folder = clear ? undefined : normalizeFolder(positional.at(-1));
+		if (!clear && !folder) throw new UsageError(`Give a folder path, or --clear; ${usage}`);
+		// Filing touches nothing but where IDEAS shows it, so any thread's claude may sort any thread.
+		const thread = resolveThreadId(state, positional.length === max ? positional[0] : undefined, ctx.env, ctx.cwd);
+		return report(await change({ op: 'folder', thread, folder }, ctx));
 	}
 	if (sub === 'plan') {
 		const { positional, flag } = parseArgs(rest, ['plan-file'], []);

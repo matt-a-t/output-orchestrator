@@ -891,3 +891,26 @@ test("oo thread show names the thread's container, with its ports on the host, o
 	assert.equal(containerLine({ ...project, container: { ...project.container, ports: [] } }, thread, new Map()), 'container: oo-p-7');
 	assert.equal(containerLine(state.projects[0], thread, new Map()), undefined);
 });
+
+test('folder files any thread, --clear takes it out, and show and list --folder find it', async t => {
+	const { dir } = fixture([{ cwd: '/work/one' }, { cwd: '/work/two', column: 'ideas' }, { cwd: '/work/three', column: 'ideas' }]);
+	const output = capture(t);
+	const ctx = context(dir, '/work/one', { OO_THREAD_ID: '1' });
+	const folder = (i: number) => loadState(join(dir, 'state.json')).threads[i]!.folder;
+	assert.equal(await threadCommand(['folder', 'web/auth'], ctx), 0);
+	assert.equal(folder(0), 'web/auth');
+	// Unlike other changes, another thread's too: sorting the backlog.
+	assert.equal(await threadCommand(['folder', '2', ' web /'], ctx), 0);
+	assert.equal(folder(1), 'web');
+	assert.equal(await threadCommand(['folder', '3', 'webby'], ctx), 0);
+	assert.equal(await threadCommand(['show'], ctx), 0);
+	assert.match(output.out(), /Filed #1 in web\/auth\n[^]*folder:  web\/auth/);
+	const listed = output.out().length;
+	assert.equal(await threadCommand(['list', '--folder', 'web'], ctx), 0);
+	assert.deepEqual(output.out().slice(listed).trim().split('\n').map(l => l.split('\t')[0]), ['#1', '#2']);
+	assert.equal(await threadCommand(['folder', '1', '--clear'], ctx), 0);
+	assert.equal(folder(0), undefined);
+	assert.equal(await threadCommand(['folder', '/'], ctx), 1);
+	assert.equal(await threadCommand(['folder'], ctx), 1);
+	assert.equal(await threadCommand(['folder', '1', '2', 'x'], ctx), 1);
+});

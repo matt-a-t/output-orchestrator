@@ -10,7 +10,7 @@ import type { Request, Response } from './requests.js';
 import { requestedTicket } from './tickets.js';
 import { COLUMN_LABELS, hidden, newThreadId, UNVERIFIED_SENDER, USER_SENDER, type Column, type Message, type Origin, type Priority, type Project, type State, type Thread, type Todo, type TodoStatus } from './state.js';
 import { killWindow, threadWindowName } from './tmux.js';
-import { blockers, finished, todoProgress } from './boardRules.js';
+import { blockers, finished, normalizeFolder, todoProgress } from './boardRules.js';
 
 // Defined where the web page can bundle them too; imported from here as they always were.
 export { blockers, byPriority, nextTodo, planLine, priorityOf, senderLabel, todoProgress, undelivered } from './boardRules.js';
@@ -446,6 +446,12 @@ export async function applyRequest(store: Store, request: Request): Promise<Resp
 		const patch = withPriority(request.priority);
 		store.update(s => ({ ...s, threads: s.threads.map(t => (t.id === thread.id ? { ...t, ...patch, updatedAt: now } : t)) }));
 		return done(`#${thread.id} is ${request.priority} priority`);
+	}
+	if (request.op === 'folder') {
+		const folder = normalizeFolder(request.folder);
+		const now = new Date().toISOString();
+		store.update(s => ({ ...s, threads: s.threads.map(t => (t.id === thread.id ? { ...t, folder, updatedAt: now } : t)) }));
+		return done(folder ? `Filed #${thread.id} in ${folder}` : `Took #${thread.id} out of its folder`);
 	}
 	if (request.op === 'draft') {
 		const drafts = withDrafts(thread.drafts, request);

@@ -54,6 +54,57 @@ export function byPriority(threads: Thread[]): Thread[] {
 	return threads.toSorted((a, b) => rank(a) - rank(b));
 }
 
+/**
+ * A folder path as typed (` web / auth/ `) the way threads keep it (`web/auth`): each segment trimmed, empty ones
+ * dropped. Undefined when nothing's left, which means no folder.
+ */
+export function normalizeFolder(text: string | undefined): string | undefined {
+	const path = (text ?? '')
+		.split('/')
+		.map(segment => segment.trim())
+		.filter(Boolean)
+		.join('/');
+	return path || undefined;
+}
+
+/** Whether `folder` is `path` or inside it; everything is inside the top level, ''. */
+export const inFolder = (folder: string | undefined, path: string) => !path || folder === path || !!folder?.startsWith(`${path}/`);
+
+/** Every folder IDEAS threads are filed in, with each of their parents, sorted: the choices for a folder picker. */
+export function folders(threads: Thread[]): string[] {
+	const paths = new Set<string>();
+	for (const t of threads) {
+		if (t.column !== 'ideas' || !t.folder) continue;
+		const segments = t.folder.split('/');
+		for (let i = 1; i <= segments.length; i++) paths.add(segments.slice(0, i).join('/'));
+	}
+	return [...paths].sort();
+}
+
+/** A folder IDEAS shows inside the one it's viewing: its path, last segment and how many ideas it holds, nested ones too. */
+export type FolderRow = { folder: string; name: string; count: number };
+export const isFolderRow = (row: Thread | FolderRow): row is FolderRow => !('id' in row);
+
+/**
+ * What IDEAS shows at `path` ('' for the top): the folders directly inside it, by name, then the ideas filed right
+ * there, in priority order. A folder exists only while some idea is filed in it, or in a folder inside it.
+ */
+export function folderRows(threads: Thread[], path: string): (Thread | FolderRow)[] {
+	const ideas = threads.filter(t => t.column === 'ideas' && inFolder(t.folder, path));
+	const here = ideas.filter(t => (t.folder ?? '') === path);
+	const counts = new Map<string, number>();
+	for (const t of ideas) {
+		if ((t.folder ?? '') === path) continue;
+		const rest = path ? t.folder!.slice(path.length + 1) : t.folder!;
+		const name = rest.split('/')[0]!;
+		counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
+	const subfolders = [...counts]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([name, count]) => ({ folder: path ? `${path}/${name}` : name, name, count }));
+	return [...subfolders, ...byPriority(here)];
+}
+
 export function threadWindowName(threadId: string): string {
 	return `oo-${threadId}`;
 }
