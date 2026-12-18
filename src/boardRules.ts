@@ -81,6 +81,17 @@ export function folders(threads: Thread[]): string[] {
 	return [...paths].sort();
 }
 
+/**
+ * The folder IDEAS shows when asked for `path`: it, or once nothing's filed there any more (its last idea refiled or
+ * moved on), the nearest folder above it that's still in use, else the top ('').
+ */
+export function openFolder(threads: Thread[], path: string): string {
+	const inUse = new Set(folders(threads));
+	let open = path;
+	while (open && !inUse.has(open)) open = open.split('/').slice(0, -1).join('/');
+	return open;
+}
+
 /** A folder IDEAS shows inside the one it's viewing: its path, last segment and how many ideas it holds, nested ones too. */
 export type FolderRow = { folder: string; name: string; count: number };
 export const isFolderRow = (row: Thread | FolderRow): row is FolderRow => !('id' in row);

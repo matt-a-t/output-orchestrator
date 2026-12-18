@@ -26,6 +26,12 @@ const sends = (command: (thread: Thread) => Command, options?: { hidden?: boolea
 /** H / L: one column left or right; into PR, the server opens its PR, with the pop quiz and the PR form in this client's popup. */
 const moves = (delta: -1 | 1) => sends(t => ({ op: 'moveColumn', thread: t.id, delta }), { hidden: true });
 
+/** H: on a Planned thread, shelve it in IDEAS in the folder picked; on an IDEAS one, pick its folder; else one column left. */
+const shelves = onThread<ClientBoard>(
+	(board, thread) => (thread.column === 'planned' || thread.column === 'ideas' ? board.pickFolder(thread) : moves(-1)(board, thread)),
+	{ hidden: true },
+);
+
 // IDEAS and archived threads have details too.
 const opens = (tab: DetailTab) => onThread<ClientBoard>((board, thread) => board.openDetails(thread, tab), { hidden: true });
 
@@ -41,8 +47,12 @@ export const BINDINGS: Binding[] = [
 	{ key: 's', meta: true, run: onThread(openShell), help: { section: 'Reviewing', keys: 'M-s', what: 'a shell on its worktree in a new terminal tab' } },
 	{
 		key: 'H',
-		run: moves(-1),
-		help: { section: 'Board', keys: 'H/L', what: 'move the thread a column (H: Planned → IDEAS, archived → Done; L: IDEAS → Planned)' },
+		run: shelves,
+		help: {
+			section: 'Board',
+			keys: 'H/L',
+			what: 'move the thread a column (H: Planned → IDEAS in the folder you pick, on an idea: refile it, archived → Done; L: IDEAS → Planned)',
+		},
 	},
 	{ key: 'L', run: moves(1) },
 	{

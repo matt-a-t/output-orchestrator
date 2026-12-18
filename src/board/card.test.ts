@@ -94,3 +94,9 @@ test("a card shows its age once it's gone a day unchanged", () => {
 	assert.equal(staleAge('2026-11-18T12:00:00Z', now), '1d');
 	assert.equal(staleAge('2026-11-16T11:00:00Z', now), '3d');
 });
+
+test('an idea shows its folder before its plan when asked to (a search shows IDEAS without folders)', () => {
+	const idea = { ...fixture([{}]).state.threads[0]!, column: 'ideas' as const, plan: '# The plan', folder: 'web/auth' };
+	assert.equal(nextLine(idea, undefined, undefined, 'web/auth').map(m => m.text).join(''), 'web/auth/ The plan');
+	assert.equal(nextLine(idea, undefined).map(m => m.text).join(''), 'The plan');
+});

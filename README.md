@@ -74,6 +74,13 @@ Planned makes a good idea box, and **IDEAS** is where to keep the ones worth sav
 archiving, its claude window closes and its worktree goes if it had one (the branch stays), so it can't be
 in Local or have uncommitted changes. `x` archives an idea you're done with.
 
+IDEAS sorts into **folders**, nested like `web/auth`. `H` asks which folder to shelve a thread in (pick one, type a
+new path, or none), and on an idea, which to move it to. IDEAS shows the folders it's in first, with how many ideas
+each holds: `⏎` opens one and `esc` goes back up, and a search shows every matching idea whatever its folder. A
+folder exists only while an idea is filed in it, and a thread keeps its folder when it goes back to Planned and on
+through the board (its details show it). `oo thread folder [id] (<path> | --clear)` files threads from the shell, and
+`oo thread list --folder <path>` lists a folder's.
+
 Leaving Planned (or opening a thread) gives it its own worktree and branch (`av-123-<title>` from its ticket, or `oo/<title>` without one),
 under `~/.local/share/output-orchestrator/worktrees/`, and claude runs there. If a thread in
 Planned has claude make a plan and you approve it, the plan is saved to the thread and the thread

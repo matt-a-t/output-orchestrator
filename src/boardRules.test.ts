@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { folderRows, folders, inFolder, isFolderRow, normalizeFolder } from './boardRules.js';
+import { folderRows, folders, inFolder, isFolderRow, normalizeFolder, openFolder } from './boardRules.js';
 import type { Thread } from './state.js';
 
 const idea = (id: string, folder?: string, extra: Partial<Thread> = {}): Thread => ({
@@ -57,4 +57,12 @@ test('folderRows: subfolders by name with nested counts, then the ideas filed th
 	assert.deepEqual(web.map(r => (isFolderRow(r) ? r.folder : r.id)), ['web/auth', '2']);
 	assert.deepEqual(web[0], { folder: 'web/auth', name: 'auth', count: 2 });
 	assert.deepEqual(folderRows(threads, 'nowhere'), []);
+});
+
+test('openFolder falls back to the nearest folder still in use, else the top', () => {
+	const threads = [idea('1', 'web/auth'), idea('2', 'cli')];
+	assert.equal(openFolder(threads, 'web/auth'), 'web/auth');
+	assert.equal(openFolder(threads, 'web/auth/gone'), 'web/auth');
+	assert.equal(openFolder(threads, 'ops/x'), '');
+	assert.equal(openFolder(threads, ''), '');
 });
