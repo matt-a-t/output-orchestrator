@@ -199,11 +199,11 @@ export class ServerConnection {
 
 /**
  * Connect to the server in `dir`, once it has said hello; null if none is listening there (or the socket can't
- * be reached, e.g. from a thread's container).
+ * be reached, e.g. from a thread's container). `file` is its socket, if not where this build's servers listen.
  */
-export function connectServer(dir = DATA_DIR, { timeoutMs = 2000 } = {}): Promise<ServerConnection | null> {
+export function connectServer(dir = DATA_DIR, { timeoutMs = 2000, file = socketFile(dir) } = {}): Promise<ServerConnection | null> {
 	return new Promise(resolve => {
-		const socket = connect(socketFile(dir));
+		const socket = connect(file);
 		const fail = () => {
 			clearTimeout(timer);
 			socket.destroy();

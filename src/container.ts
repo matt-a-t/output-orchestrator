@@ -11,7 +11,7 @@ import { execa } from 'execa';
 import { joinStack, stackOf } from './stack.js';
 import { currentSessionId, shellQuote, threadWindowName } from './tmux.js';
 import { transcriptDir } from './transcripts.js';
-import { DATA_DIR, hidden, PRIVATE_FILE, type ContainerSetting, type Project, type Thread } from './state.js';
+import { DATA_DIR, ensurePrivateDir, hidden, PRIVATE_FILE, privateDir, type ContainerSetting, type Project, type Thread } from './state.js';
 
 /** The checkout oo runs from (its dist, and the node_modules that needs), mounted read-only for claude's hooks and `oo`. */
 const OO_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -78,7 +78,9 @@ const FIREWALL_DIR = '/run/oo';
 /**
  * What the container mounts, in order: a parent before what's mounted inside it.
  * - Its own home at $HOME, with DATA_DIR (state, requests, events) on top, read-only but for DATA_WRITABLE, and
- *   not the other threads' worktrees or homes, which tmpfs hides; then only this thread's worktree.
+ *   not the other threads' worktrees or homes, or the socket and web token in privateDir, which tmpfs hides;
+ *   then only this thread's worktree. Read-only wouldn't do for the socket: it can still be connected to. The
+ *   folder is hidden, not the files, since both get replaced, which drops a mount made over the file itself.
  * - The project's .git, which the worktree's commits go into, with its hooks read-only, since git on the host runs
  *   them. Its config stays writable: `git push -u` and tracking branches write there.
  * - Only this directory's transcripts and the project's memory from ~/.claude, not every project's or the credentials.
@@ -94,6 +96,7 @@ export function mounts(project: Project, thread: Pick<Thread, 'project' | 'id'>,
 		...DATA_WRITABLE.map(name => bind(join(paths.dataDir, name))),
 		{ kind: 'tmpfs', target: join(paths.dataDir, 'worktrees') },
 		{ kind: 'tmpfs', target: homesDir(paths) },
+		{ kind: 'tmpfs', target: privateDir(paths.dataDir) },
 		bind(cwd),
 		bind(git),
 		bind(join(git, 'hooks'), true),
@@ -195,12 +198,14 @@ export function parsePorts(stdout: string): Map<number, number> {
 
 /**
  * Directories and files the mounts land on inside the container's home, made on the host first: docker would
- * make the missing ones as root, which claude (running as you) then couldn't write in. Also starts claude's config
- * with onboarding done and the worktree trusted, so each new container doesn't ask.
+ * make the missing ones as root, which claude (running as you) then couldn't write in. The private folder too, as
+ * docker can't make a mount point in the read-only data folder. Also starts claude's config with onboarding done and the
+ * worktree trusted, so each new container doesn't ask.
  */
 export function prepareHome(project: Project, thread: Pick<Thread, 'project' | 'id'>, cwd: string, paths: Paths, existing: (path: string) => boolean = existsSync): void {
 	const home = containerHome(paths, thread);
 	mkdirSync(home, { recursive: true, mode: 0o700 });
+	ensurePrivateDir(paths.dataDir);
 	for (const name of DATA_WRITABLE) appendFileSync(join(paths.dataDir, name), '', { mode: PRIVATE_FILE });
 	for (const m of mounts(project, thread, cwd, paths, existing)) {
 		if (m.kind !== 'bind') continue;

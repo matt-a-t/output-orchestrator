@@ -355,8 +355,10 @@ What a container sees:
 - Its worktree, and the project's `.git`, so it can commit, push and set up tracking branches. `.git/hooks` is
   read-only, since git on your machine runs them.
 - oo's data folder (`~/.local/share/output-orchestrator`), read-only, so `oo thread` works from inside, but none
-  of the other threads' worktrees. Only the two files `oo thread` and claude's hooks add to, `requests.jsonl` and
-  `events.jsonl`, are writable: `state.json` and the claude settings your other claudes run hooks from aren't.
+  of the other threads' worktrees, and nothing in its `private/` folder: the board's socket and the web page's
+  token, either of which can do whatever you can on the board. Only the two files `oo thread` and claude's
+  hooks add to, `requests.jsonl` and `events.jsonl`, are writable: `state.json` and the claude settings your other
+  claudes run hooks from aren't.
 - From `~/.claude`, only this worktree's transcripts and the project's memory, plus your settings, `CLAUDE.md`,
   skills, agents, commands and keybindings read-only. Not your credentials or other projects' transcripts.
 - Your `~/.gitconfig`, read-only. Your git name and email are passed in too.
@@ -616,7 +618,8 @@ oo web                      # the links, with the token, and a QR code to scan w
 Opening the link once signs that browser in with a cookie (for a year), so the token isn't in the address after that. Add
 the page to your home screen to open it like an app. `oo web rotate` makes a new token, which signs out every
 browser that has the old one: open the new link on each again. The token is in
-`~/.local/share/output-orchestrator/web-token`, readable only by you; anyone with it can do what the board does.
+`~/.local/share/output-orchestrator/private/web-token`, readable only by you and hidden from
+threads' containers; anyone with it can do what the board does.
 Tailscale serve keeps the page on your tailnet; don't use `tailscale funnel`, which puts it on the internet.
 
 **Remote Control.** The page's *Open in Claude* takes you to the thread's claude in the Claude app, where you
@@ -658,13 +661,13 @@ showing where you are. Done shows one line per thread and, while you're not in i
   `oo thread` commands.
 - **A web server on `127.0.0.1:7420`**, run by the oo server, for the page in [From your phone](#from-your-phone).
   It's on this machine only (Tailscale serve, if you set it up, is what reaches it from the phone), it needs the
-  token in `web-token`, and `OO_WEB_PORT=0` turns it off.
+  token in `private/web-token`, and `OO_WEB_PORT=0` turns it off.
 - Your own Claude Code settings are left alone. Thread claudes get oo's claude hooks through
   `--settings` pointing at oo's own settings file.
 
 Everything else lives in `~/.local/share/output-orchestrator/`: `state.json` (projects and
-threads), claude hook events, the thread worktrees, and for containers, their homes (`homes/`), their claude
-settings and the `bin/oo` they run oo with.
+threads), claude hook events, the thread worktrees, `private/` (the oo server's socket and the web page's
+token), and for containers, their homes (`homes/`), their claude settings and the `bin/oo` they run oo with.
 
 ## Development
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -77,7 +77,9 @@ test('the token is made once, private, and rotating it replaces it', () => {
 	const token = webToken(dir);
 	assert.match(token, /^[\w-]{43}$/);
 	assert.equal(webToken(dir), token);
+	assert.equal(tokenFile(dir), join(dir, 'private', 'web-token'));
 	assert.equal(statSync(tokenFile(dir)).mode & 0o777, 0o600);
+	assert.equal(statSync(join(dir, 'private')).mode & 0o777, 0o700);
 	const next = rotateWebToken(dir);
 	assert.notEqual(next, token);
 	assert.equal(webToken(dir), next);
@@ -85,6 +87,23 @@ test('the token is made once, private, and rotating it replaces it', () => {
 	assert.ok(!tokenMatches(token, next));
 	assert.ok(!tokenMatches('', next));
 	assert.ok(!tokenMatches(undefined, next));
+});
+
+test('a token from before the private dir is moved there, still working, and rotating leaves none behind', () => {
+	const { dir } = fixture([]);
+	const old = join(dir, 'web-token');
+	writeFileSync(old, 'signed-in\n', { mode: 0o600 });
+	assert.equal(webToken(dir), 'signed-in');
+	assert.equal(statSync(tokenFile(dir)).mode & 0o777, 0o600);
+	assert.ok(!existsSync(old));
+	assert.equal(webToken(dir), 'signed-in');
+
+	// As an older build would make it again.
+	writeFileSync(old, 'old build\n');
+	assert.equal(webToken(dir), 'signed-in');
+	const next = rotateWebToken(dir);
+	assert.ok(!existsSync(old));
+	assert.equal(webToken(dir), next);
 });
 
 test('OO_WEB_PORT sets the port, 0 turns it off', () => {

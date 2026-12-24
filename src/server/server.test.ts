@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { BoardCore } from '../core/core.js';
-import { sendRequest } from '../requests.js';
+import { claimBoard, releaseBoard, RequestReader, respond, sendRequest } from '../requests.js';
 import { loadState } from '../state.js';
 import { fakeTmux, fixture, git, gitFixture, mockJev } from '../testHelpers.js';
 import { connectServer, type ServerConnection } from './client.js';
 import { CLOSED, SKIPPED } from '../tmux.js';
 import { Asker } from './asker.js';
+import { stopServer } from './command.js';
 import { remotePopup } from './remotePopup.js';
 import { OPS, performOp } from './commands.js';
-import { applyPatch, diffSnapshot, fromWire, socketFile, toWire, type ServerMessage } from './protocol.js';
+import { applyPatch, diffSnapshot, fromWire, oldSocketFile, socketFile, toWire, type ServerMessage } from './protocol.js';
 import { startServer } from './server.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -140,6 +141,30 @@ test('oo thread reaches a server over its socket, not requests.jsonl', async () 
 	assert.ok(!existsSync(join(dir, 'requests.jsonl')) || readFileSync(join(dir, 'requests.jsonl'), 'utf8') === '');
 });
 
+test("oo thread falls back to requests.jsonl when it can't reach the socket, as in a container", async () => {
+	const { dir } = fixture([]);
+	claimBoard(dir);
+	cleanups.push(() => releaseBoard(dir));
+	const reader = new RequestReader(dir);
+	const board = setInterval(() => {
+		for (const request of reader.read()) respond({ id: request.id, ok: true, message: `got ${request.op}` }, dir);
+	}, 20);
+	cleanups.push(() => clearInterval(board));
+	const response = await sendRequest({ op: 'priority', thread: '1', priority: 'high' }, { dir, timeoutMs: 5000, pollMs: 20 });
+	assert.deepEqual([response.ok, response.message], [true, 'got priority']);
+});
+
+test('a server from before the private dir, listening on the old socket, can still be stopped', async () => {
+	let close = () => {};
+	const { dir, server } = await served(undefined, { onShutdown: () => close() });
+	close = () => void server.close();
+	renameSync(socketFile(dir), oldSocketFile(dir));
+	assert.equal(await connectServer(dir), null);
+	assert.equal(await stopServer(dir, { quiet: true }), true);
+	assert.equal(await connectServer(dir, { file: oldSocketFile(dir) }), null);
+	assert.equal(await stopServer(dir, { quiet: true }), false);
+});
+
 test('shutdown is answered, then handed to the server to stop', async () => {
 	let stopped = false;
 	const { dir } = await served(undefined, { onShutdown: () => (stopped = true) });
@@ -153,7 +178,9 @@ test('shutdown is answered, then handed to the server to stop', async () => {
 test('only one server listens on a data dir; a socket left by one that died is replaced', async () => {
 	const { dir, core, server } = await served();
 	await assert.rejects(startServer(core), /already listening/);
+	assert.equal(socketFile(dir), join(dir, 'private', 'oo.sock'));
 	assert.equal(statSync(socketFile(dir)).mode & 0o777, 0o600);
+	assert.equal(statSync(join(dir, 'private')).mode & 0o777, 0o700);
 	await server.close();
 	assert.equal(await connectServer(dir), null);
 	// A plain file where the socket was, as a crashed server's would be found.

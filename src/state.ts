@@ -228,6 +228,17 @@ export function ensureDataDir(dir = DATA_DIR): void {
 	chmodSync(dir, 0o700);
 }
 
+/**
+ * Where oo keeps what lets its holder act as you: the server's socket and the web page's token. A folder, so a
+ * thread's container, which sees the rest of the data dir, can have all of it hidden (see `mounts`, container.ts).
+ */
+export const privateDir = (dir = DATA_DIR) => join(dir, 'private');
+
+/** Create the private dir, readable only by you. */
+export function ensurePrivateDir(dir = DATA_DIR): void {
+	ensureDataDir(privateDir(dir));
+}
+
 /** The state in `file`, with the home project (at `home`) added if it's missing. */
 export function loadState(file = STATE_FILE, home = homedir()): State {
 	let raw: string;
