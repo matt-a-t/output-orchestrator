@@ -28,7 +28,7 @@ const QUIET: Status[] = ['stopped', 'idle'];
 /**
  * Threads whose claude window is open but has been stopped (or idle) for their project's `closeIdleAfter`
  * minutes, and that nothing's waiting on: not on screen, with no split beside claude, no messages still to
- * paste in and no move to or from Local pending. Whether a shell is still running is checked after, for these only.
+ * paste in, no step approved for it to hear of once it's compacted and no move to or from Local pending. Whether a shell is still running is checked after, for these only.
  */
 export function quietThreads(
 	threads: Thread[],
@@ -52,6 +52,7 @@ export function quietThreads(
 			quietSince !== undefined &&
 			now - quietSince >= minutes * 60_000 &&
 			undelivered(t.inbox).length === 0 &&
+			!t.afterCompact &&
 			!pendingLocal.has(t.id)
 		);
 	});

@@ -193,8 +193,8 @@ ask it to file one for its work, writing the description for the ticket's reader
   	hunk-header-decoration-style = none
   ```
 - In a step diff, `a` approves the step. Approving commits everything with
-  a one-line message claude drafts, in a form with two fields: **commit** (the drafted message)
-  and **for claude** (comments to send along). It takes the same keys as every form (see
+  a one-line message claude drafts, in a form with two fields, **commit** (the drafted message)
+  and **for claude** (comments to send along), and a checkbox, **compact first** (see below). It takes the same keys as every form (see
   [KEYS.md](KEYS.md#in-a-form)): `i` edits a field, ⏎ goes on to the next, ⏎ on **[ Commit ]** commits, and `q` or
   esc cancels (leaving the changes staged).
   Press `a` while claude is still writing to commit whatever it writes without opening the form
@@ -202,6 +202,13 @@ ask it to file one for its work, writing the description for the ticket's reader
   comments, and told to move on to the next checkpoint, or to stop if that was the last one: right
   away if it's at its prompt (stopped ✓, or just reopened), as a message in its inbox put to it
   when its turn ends if it's busy, or by waking it in the background if its window is closed.
+- **compact first** has claude compact its conversation (`/compact`) before it's told to move on, so the next
+  checkpoint's turns don't all re-send it. It shows the conversation's size, and starts on at 50k tokens or more unless
+  it's already been compacted; space, `i` or ⏎ toggles it. It isn't shown when there's no checkpoint left to go on to.
+  Compacting usually takes under a minute, and claude is told as soon as it's done (or after 3 minutes, with a warning, if it
+  doesn't finish). A closed claude is woken for it; a busy one isn't compacted, and the board says so. `a` while
+  claude is still writing the message leaves the checkbox as it starts.
+  [Jev](#asking-jev-whether-to-compact) can decide whether it starts on.
 - A step that's done without changing anything (an investigation, say) has no diff to approve, so
   `d` on it offers to mark its checkpoint done instead (y to confirm). Nothing is committed, and
   claude is told just as if you'd approved a commit.
@@ -216,6 +223,33 @@ ask it to file one for its work, writing the description for the ticket's reader
 
 Confirmations (quit, archive, resuming a busy thread) all take `y`; resuming a large, cold context also
 takes `n` for a fresh start. Any other key cancels.
+
+### Asking Jev whether to compact
+
+Some checkpoints build on what was said in the conversation, and compacting before one loses details. With **ask jev**
+on in the projects screen (`P`; off by default), approving a step whose **compact first** would start on asks
+[Jev](https://docs.typesafe.ai), TypeSafe's hosted yes/no model, whether the next checkpoint depends on details that the
+plan, checkpoints and commit message don't record. If it's likely (50% or more), the checkbox starts off. The
+checkbox says what Jev thought, and you can still change it:
+
+```
+[ ] compact first (180k tokens) · Jev: next step likely needs this conversation (82%)
+```
+
+Jev gets 1.5 seconds, while claude writes the commit message if it isn't saved already. With no key, an error or no
+answer in time, the checkbox starts on and says why.
+
+It needs a key from the [TypeSafe console](https://console.typesafe.ai/keys), exported as `TYPESAFE_API_KEY` in the
+shell you start `oo` from (`oo server restart` for a server that's already running). To keep it out of your `~/.bashrc`,
+put the `export` line in a file only you can read (`chmod 600`), e.g. `~/.config/typesafe/config`, and load that from
+`~/.bashrc`: `[ -r ~/.config/typesafe/config ] && . ~/.config/typesafe/config`.
+
+Each time, this is sent to `api.typesafe.ai`: the thread's plan (its first 20,000 characters), its checkpoints and
+their statuses, the commit message if claude has saved one, and the end of claude's last reply (6,000 characters).
+The diff, your comments and the rest of the conversation aren't. TypeSafe's
+[privacy policy](https://typesafe.ai/legal/privacy-policy) says it doesn't train models on what you send without your
+consent; it gives no fixed period for how long it's kept, so leave this off for a project whose plans shouldn't leave
+your machine.
 
 ### A shell on the thread
 
@@ -561,7 +595,7 @@ thread's details, checkpoints, messages and plan, and most of what the board's k
 - wake its claude, send it a message (pasted in, or waking it), or open its window on the computer;
 - move it between columns, put it in Local or bring it back, rebase it, finish or archive it;
 - review the step's diff, with claude's last reply, and approve it: claude drafts the commit message, and you
-  edit it in the page's commit form, as with `d` and `a`;
+  edit it in the page's commit form, as with `d` and `a`, **compact first** included;
 - look through the thread's whole diff;
 - open its PR, with the pop quiz and the PR form in the page (or without the quiz), push to it and merge it;
 - open its claude in the Claude app, if Remote Control is on for it (see below).

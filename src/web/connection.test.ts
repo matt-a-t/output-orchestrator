@@ -142,9 +142,11 @@ test('approving a step from the page: the commit form comes to the page, and the
 		can: ['ask', 'edit'],
 		ask: async () => 'y',
 		edit: async (_title, form, text) => {
-			const { message } = readCommitFormText(text);
+			const { message, compact } = readCommitFormText(text);
+			// The only checkpoint, so there's nothing to compact for.
+			assert.equal(compact, undefined);
 			forms.push([form, message]);
-			return commitFormReply({ message: `${message}, edited on the phone`, notes: '' });
+			return commitFormReply({ message: `${message}, edited on the phone`, notes: '', compact: compact?.on ?? false });
 		},
 		wait: () => {},
 		reset: () => {},

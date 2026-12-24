@@ -40,14 +40,15 @@ function FormSheet({ title, label, onSubmit, children }: { title: string; label:
 	);
 }
 
-/** The commit form: the message claude drafted (or saved) to edit, and comments for claude, which it's told with the go-ahead. */
+/** The commit form: the message claude drafted (or saved) to edit, comments for claude, which it's told with the go-ahead, and whether to compact it first. */
 function CommitSheet({ editing }: { editing: Editing }) {
 	const initial = readCommitFormText(editing.text);
 	const [message, setMessage] = useState(initial.message);
 	const [notes, setNotes] = useState('');
+	const [compact, setCompact] = useState(initial.compact?.on ?? false);
 	const submit = (e: Event) => {
 		e.preventDefault();
-		if (message.trim()) editing.answer(commitFormReply({ message, notes }));
+		if (message.trim()) editing.answer(commitFormReply({ message, notes, compact }));
 	};
 	return (
 		<FormSheet title={editing.title} label="Commit" onSubmit={submit}>
@@ -56,6 +57,12 @@ function CommitSheet({ editing }: { editing: Editing }) {
 			<input id="commit-message" value={message} onInput={e => setMessage((e.target as HTMLInputElement).value)} autocomplete="off" />
 			<label for="commit-notes">Comments for claude (optional)</label>
 			<textarea id="commit-notes" rows={3} value={notes} onInput={e => setNotes((e.target as HTMLTextAreaElement).value)} />
+			{initial.compact && (
+				<label class="choice compact-first">
+					<input type="checkbox" checked={compact} onChange={e => setCompact((e.target as HTMLInputElement).checked)} />
+					<span>{initial.compact.label}</span>
+				</label>
+			)}
 			<div class="buttons">
 				<button class="primary" type="submit" disabled={!message.trim()}>
 					Commit

@@ -18,6 +18,7 @@ const project = (name: string, tracker: Project['tracker'] = 'none'): Project =>
 	tracker,
 	jiraSite: '',
 	jiraProject: 'AV',
+	jev: false,
 });
 const ctx: NewThreadContext = { projects: [project('web', 'jira'), project('notes')] };
 const press = (form: NewThreadForm, ...keys: [string, Partial<Key>?][]) =>

@@ -42,8 +42,20 @@ export async function wakeToHear(board: Board, thread: Thread, { fresh = false }
 }
 
 /**
+ * The end of approving's message about claude, putting what it wasn't told in its inbox: the board
+ * pastes it in when a busy claude's turn ends, and a closed one's SessionStart briefing carries it.
+ */
+export async function tellClaude(board: Board, thread: Thread, prompt: string, claude: 'told' | 'busy' | 'closed'): Promise<string> {
+	if (claude === 'told') return ' · told claude';
+	const sent = await applyRequest(board.store, { id: 'approve', op: 'send', thread: thread.id, from: USER_SENDER, text: prompt });
+	if (!sent.ok) return ` · ⚠ claude not told: ${sent.message}`;
+	return ` · ✎ claude hears it ${claude === 'busy' ? 'when its turn ends' : 'when it next starts'}`;
+}
+
+/**
  * Messages are pasted in once the claude's turn ends: not while it's waiting on a question, where the paste
- * would land as the answer, nor as it starts, when the SessionStart briefing has them.
+ * would land as the answer, nor as it starts, when the SessionStart briefing has them,
+ * nor while it's compacting before its next step (its status still says stopped), which it hears about first.
  */
 export function startMessageDelivery(core: BoardCore): () => void {
 	const { board } = core;
@@ -54,7 +66,7 @@ export function startMessageDelivery(core: BoardCore): () => void {
 		for (const thread of core.state().threads) {
 			const messages = undelivered(thread.inbox);
 			const window = threadWindowName(thread.id);
-			if (!messages.length || statuses[thread.id] !== 'stopped' || !board.liveWindows().has(window) || delivering.has(thread.id)) continue;
+			if (!messages.length || thread.afterCompact || statuses[thread.id] !== 'stopped' || !board.liveWindows().has(window) || delivering.has(thread.id)) continue;
 			delivering.add(thread.id);
 			void (async () => {
 				try {

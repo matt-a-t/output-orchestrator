@@ -1,27 +1,30 @@
 // Reviewing a thread's changes: diffs, comments, approving a step, and rebasing it on main.
 
 import type { CommitForm } from '../formText.js';
+import { nextTodo } from '../boardRules.js';
 import { errorMessage, stillWorking } from '../errors.js';
 import { commit, currentRef, forcePushBranch, hasStaged, rebaseInProgress, rebaseOnto, rebaseTarget, stageAll } from '../git.js';
-import { USER_SENDER, type Thread } from '../state.js';
+import type { Thread } from '../state.js';
 import { approvedPrompt } from '../threadCommand.js';
-import { applyRequest, approvedTodo, conflictPrompt, merged, setTodoStatus, withDrafts } from '../threads.js';
+import { approvedTodo, conflictPrompt, merged, setTodoStatus, withDrafts } from '../threads.js';
 import { pasteInto, threadWindowName, windowNames } from '../tmux.js';
 import type { Board } from './board.js';
-import { stalled, wakeThread } from './claude.js';
+import { atPrompt, resumeId, stalled, wakeThread } from './claude.js';
+import { compactPrompt, compactThenTell } from './compact.js';
+import { tellClaude } from './messages.js';
 import { checkPr } from './pr.js';
 import { inWorktree } from './worktree.js';
 
 /**
  * Approve the step with its message already written (by a client, in its own commit form, after stageStep):
  * commit what stageStep staged, the changes that were reviewed (not any claude made since), tick off its
- * checkpoint and tell claude to move on.
+ * checkpoint and tell claude to move on, compacting its conversation first if the form says to.
  */
 export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm) {
-	const waiting = await atPrompt(board, thread);
+	const waiting = await canTell(board, thread);
 	if (!(await hasStaged(cwd))) return board.setMessage('Nothing to commit');
 	await commit(cwd, `${form.message}\n`);
-	const done = await finishStep(board, thread, waiting, form.message, form.notes);
+	const done = await finishStep(board, thread, waiting, form.message, form.notes, form.compact);
 	board.setMessage(`Committed step on ${thread.branch ?? cwd}${done}${form.notes ? ' (with your comments)' : ''}`);
 }
 
@@ -34,21 +37,20 @@ export async function stageStep(board: Board, cwd: string): Promise<boolean> {
 
 /** y after d on a step with no changes: tick off its checkpoint and tell claude, with nothing to commit. */
 export async function approveWithoutChanges(board: Board, cwd: string, thread: Thread) {
-	const done = await finishStep(board, thread, await atPrompt(board, thread));
+	const done = await finishStep(board, thread, await canTell(board, thread));
 	board.setMessage(`Marked step done on ${thread.branch ?? cwd}${done}`);
 }
 
-/** Stopped, or just reopened (idle): not one that's working or waiting on a question, where the paste would land as an answer. */
-async function atPrompt(board: Board, thread: Thread): Promise<boolean> {
-	const status = board.statuses()[thread.id];
-	return (status === 'stopped' || status === 'idle') && (await windowNames()).includes(threadWindowName(thread.id));
-}
+/** Whether the thread's claude can be told something now: at its prompt, and not compacting (which its status doesn't show). */
+const canTell = async (board: Board, thread: Thread) =>
+	!board.state().threads.find(t => t.id === thread.id)?.afterCompact && (await atPrompt(board, thread));
 
 /**
  * The rest of approving a step, committed or not: tick off its checkpoint, drop its commit draft and
- * tell claude. Returns the end of the board's message about both.
+ * tell claude, compacting it first with `compact` if there's a next step to go on to. Returns the end of the
+ * board's message about both.
  */
-async function finishStep(board: Board, thread: Thread, waiting: boolean, commitSubject?: string, notes = ''): Promise<string> {
+async function finishStep(board: Board, thread: Thread, waiting: boolean, commitSubject?: string, notes = '', compact = false): Promise<string> {
 	// Approving the step is what ticks off the checkpoint claude handed over.
 	const stored = board.state().threads.find(t => t.id === thread.id);
 	const todos = stored?.todos ?? [];
@@ -59,21 +61,18 @@ async function finishStep(board: Board, thread: Thread, waiting: boolean, commit
 	const prompt = approvedPrompt(ticked, item, commitSubject, notes, merged(thread));
 	const window = threadWindowName(thread.id);
 	const open = (await windowNames()).includes(window);
-	const told = !!prompt && waiting && open;
-	if (told) await pasteInto(window, prompt);
-	const said = !prompt ? '' : open ? await tellClaude(board, thread, prompt, told ? 'told' : 'busy') : wakeToTell(board, thread, prompt);
-	return `${item === -1 ? '' : ` · ✓ ${todos[item]!.subject}`}${said}`;
-}
-
-/**
- * The end of approving's message about claude, putting what it wasn't told in its inbox: the board
- * pastes it in when a busy claude's turn ends, and a closed one's SessionStart briefing carries it.
- */
-async function tellClaude(board: Board, thread: Thread, prompt: string, claude: 'told' | 'busy' | 'closed'): Promise<string> {
-	if (claude === 'told') return ' · told claude';
-	const sent = await applyRequest(board.store, { id: 'approve', op: 'send', thread: thread.id, from: USER_SENDER, text: prompt });
-	if (!sent.ok) return ` · ⚠ claude not told: ${sent.message}`;
-	return ` · ✎ claude hears it ${claude === 'busy' ? 'when its turn ends' : 'when it next starts'}`;
+	const next = nextTodo(ticked, merged(thread));
+	const said = async (): Promise<string> => {
+		if (!prompt) return '';
+		// Still compacting since the last step (or being woken to): this waits its turn behind what that left for it.
+		if (stored?.afterCompact) return tellClaude(board, thread, prompt, 'busy');
+		// A closed claude with no conversation to resume starts afresh, with nothing to compact.
+		if (compact && next !== -1 && (open ? waiting : resumeId(thread))) return compactThenTell(board, thread, compactPrompt(ticked, next), prompt, open);
+		if (!open) return wakeToTell(board, thread, prompt);
+		if (waiting) await pasteInto(window, prompt);
+		return `${await tellClaude(board, thread, prompt, waiting ? 'told' : 'busy')}${compact && !waiting ? ', not compacted' : ''}`;
+	};
+	return `${item === -1 ? '' : ` · ✓ ${todos[item]!.subject}`}${await said()}`;
 }
 
 /**

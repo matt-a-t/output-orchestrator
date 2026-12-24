@@ -10,9 +10,9 @@ const minutesAgo = (m: number) => now - m * 60_000;
 const window = (id: string, patch: Partial<WindowInfo> = {}): WindowInfo => ({ name: `oo-${id}`, viewed: false, split: false, pid: 100, ...patch });
 
 /** The ids quietThreads picks from thread 1, stopped 31 minutes ago in an unviewed window, with `change` applied. */
-function picked(change: { status?: Status; since?: number; window?: Partial<WindowInfo> | null; minutes?: number; inbox?: boolean; local?: boolean } = {}) {
+function picked(change: { status?: Status; since?: number; window?: Partial<WindowInfo> | null; minutes?: number; inbox?: boolean; local?: boolean; compacting?: boolean } = {}) {
 	const { state } = fixture([
-		{ inbox: change.inbox ? [{ from: '2', text: 'hi', ts: new Date(now).toISOString(), delivered: false }] : undefined },
+		{ inbox: change.inbox ? [{ from: '2', text: 'hi', ts: new Date(now).toISOString(), delivered: false }] : undefined, afterCompact: change.compacting ? { prompt: 'go on', sentAt: now } : undefined },
 	]);
 	const projects = state.projects.map(p => ({ ...p, closeIdleAfter: change.minutes ?? 30 }));
 	const windows = change.window === null ? [] : [window('1', change.window)];
@@ -46,6 +46,8 @@ test('keeps a window you are looking at, or with a split beside claude', () => {
 test('keeps a claude with messages still to be pasted in, or a move to or from Local pending', () => {
 	assert.deepEqual(picked({ inbox: true }), []);
 	assert.deepEqual(picked({ local: true }), []);
+	// Nor one compacting before its next step, which it's yet to be told of.
+	assert.deepEqual(picked({ compacting: true }), []);
 });
 
 test('compacts a large conversation before closing it, only while its cache is warm and the thread is not finished', () => {
