@@ -4,13 +4,15 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Socket } from 'node:net';
-import { DATA_DIR } from '../state.js';
+import { DATA_DIR, privateDir } from '../state.js';
 import type { ClientMessage, ServerMessage } from './wire.js';
 
 export * from './wire.js';
 
 /** Where the server listens. */
-export const socketFile = (dir = DATA_DIR) => join(dir, 'oo.sock');
+export const socketFile = (dir = DATA_DIR) => join(privateDir(dir), 'oo.sock');
+/** Where servers listened before the private dir, for stopping one still running from then. */
+export const oldSocketFile = (dir = DATA_DIR) => join(dir, 'oo.sock');
 
 /** Which build of oo this is, so a client can tell a server started before the last rebuild: when its entry script was written. */
 export function buildId(script = process.argv[1]): string {

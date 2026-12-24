@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import type { BoardCore } from '../core/core.js';
-import { PRIVATE_FILE } from '../state.js';
+import { ensurePrivateDir, PRIVATE_FILE } from '../state.js';
 import { startHub, type Hub } from './hub.js';
 import { buildId, onMessages, socketFile, type ClientMessage } from './protocol.js';
 
@@ -37,6 +37,7 @@ export async function startServer(
 	{ build = buildId(), onShutdown }: { build?: string; onShutdown?: () => void } = {},
 ): Promise<BoardServer> {
 	const file = socketFile(core.dir);
+	ensurePrivateDir(core.dir);
 	if (existsSync(file)) {
 		if (await listening(file)) throw new Error(`An oo server is already listening on ${file}`);
 		rmSync(file, { force: true });

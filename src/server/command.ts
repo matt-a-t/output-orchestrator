@@ -10,7 +10,7 @@ import { DATA_DIR } from '../state.js';
 import { OO_COMMAND, writeClaudeSettings, writeOoSkill } from '../status.js';
 import { insideTmux, labelWindow, SERVER_LABEL, SERVER_WINDOW } from '../tmux.js';
 import { connectServer } from './client.js';
-import { socketFile } from './protocol.js';
+import { oldSocketFile, socketFile } from './protocol.js';
 import { listening, startServer } from './server.js';
 import { startWeb, type WebServer } from './web.js';
 import { webPort } from './webCommand.js';
@@ -89,7 +89,7 @@ export async function ensureServer(dir = DATA_DIR, { timeoutMs = 15_000, session
 	// One starting up (another oo got there first) is waited for.
 	if (boardRunning(dir)) {
 		if (await listens()) return true;
-		return refuse("a board is running that doesn't listen on a socket (one from before oo server?): quit it first");
+		return refuse("a board is running that doesn't listen on its socket (one from an older build?): run oo server restart, or quit it if it's from before oo server");
 	}
 	// A window left from a server that died (it shows why): replaced by this one.
 	const left = await serverSession();
@@ -107,8 +107,14 @@ export async function ensureServer(dir = DATA_DIR, { timeoutMs = 15_000, session
 }
 
 /** Ask the running server to stop, and wait for it to be gone; false (having said why) if none was running or it didn't stop. */
-async function stopServer(dir: string, { quiet = false, timeoutMs = 15_000 } = {}): Promise<boolean> {
-	const server = await connectServer(dir);
+export async function stopServer(dir: string, { quiet = false, timeoutMs = 15_000 } = {}): Promise<boolean> {
+	let file = socketFile(dir);
+	let server = await connectServer(dir);
+	if (!server) {
+		// One from a build before the private dir listens where it used to be.
+		file = oldSocketFile(dir);
+		server = await connectServer(dir, { file });
+	}
 	if (!server) {
 		if (!quiet) fail('none is running');
 		return false;
@@ -117,7 +123,7 @@ async function stopServer(dir: string, { quiet = false, timeoutMs = 15_000 } = {
 	server.close();
 	if (!response.ok) return refuse(response.message);
 	// Gone once it no longer listens and its process has exited, and with it, its claim on the board.
-	const gone = await waitUntil(async () => !(await listening(socketFile(dir))) && !boardRunning(dir), timeoutMs);
+	const gone = await waitUntil(async () => !(await listening(file)) && !boardRunning(dir), timeoutMs);
 	if (!gone) return refuse(`it didn't stop within ${timeoutMs / 1000}s`);
 	if (!quiet) console.log('Stopped the oo server');
 	return true;
