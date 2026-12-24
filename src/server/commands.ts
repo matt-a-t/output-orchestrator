@@ -16,6 +16,7 @@ import { toggleLocal } from '../board/local.js';
 import { archiveThread, finishThread, moveColumn, swapThreads } from '../board/moves.js';
 import { mergeThreadPr, openPrFromBoard, reviewPr, type PrReview } from '../board/pr.js';
 import { removeProject, saveProject } from '../board/projects.js';
+import { compactBox } from '../board/compact.js';
 import { approveWithoutChanges, commitStep, sendComments, stageStep, updateFromMain } from '../board/review.js';
 import { runCommand, stopRun } from '../board/runs.js';
 import { inWorktree } from '../board/worktree.js';
@@ -335,7 +336,7 @@ async function approveStep(board: Board, cwd: string, thread: Thread, progress: 
 	if (!(await stageStep(board, cwd))) return;
 	try {
 		const latest = board.state().threads.find(t => t.id === thread.id) ?? thread;
-		const form = await writeCommit(progress, cwd, latest);
+		const form = await writeCommit(progress, cwd, latest, compactBox(latest));
 		if (!form) return board.setMessage('⚠ Commit cancelled (changes left staged)');
 		progress.status('committing');
 		await commitStep(board, cwd, thread, form);

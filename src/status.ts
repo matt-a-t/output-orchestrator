@@ -104,7 +104,8 @@ ${THREAD_USAGE}
   \`oo thread todo set --file - <<'EOF'\`, one per line: each a step the user can review and commit on its own.
   Mark one \`active\` as you start it and \`review\` when it's ready, then stop for the user to review it;
   approving the step on the board commits it, marks it \`done\` and tells you to move on, passing on any comments the user adds; after the last one you only hear back if they left comments. The list stays on the thread across claude
-  runs and shows on its card, so keep it current.
+  runs and shows on its card, so keep it current. Approving a step can compact your conversation before you go on, so put
+  anything a later step needs that isn't in the code (a finding, a decision) in the plan first, with \`oo thread plan\`.
 - **Mark what has to wait for the merge.** Start a checkpoint's line with \`after merge:\` when it can only
   happen once the PR has merged: database queries or data fixes against shared or production systems, the deploy,
   verifying in production, updating docs or tickets. Order them as they have to happen around the deploy. Stop

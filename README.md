@@ -193,8 +193,8 @@ ask it to file one for its work, writing the description for the ticket's reader
   	hunk-header-decoration-style = none
   ```
 - In a step diff, `a` approves the step. Approving commits everything with
-  a one-line message claude drafts, in a form with two fields: **commit** (the drafted message)
-  and **for claude** (comments to send along). It takes the same keys as every form (see
+  a one-line message claude drafts, in a form with two fields, **commit** (the drafted message)
+  and **for claude** (comments to send along), and a checkbox, **compact first** (see below). It takes the same keys as every form (see
   [KEYS.md](KEYS.md#in-a-form)): `i` edits a field, ⏎ goes on to the next, ⏎ on **[ Commit ]** commits, and `q` or
   esc cancels (leaving the changes staged).
   Press `a` while claude is still writing to commit whatever it writes without opening the form
@@ -202,6 +202,12 @@ ask it to file one for its work, writing the description for the ticket's reader
   comments, and told to move on to the next checkpoint, or to stop if that was the last one: right
   away if it's at its prompt (stopped ✓, or just reopened), as a message in its inbox put to it
   when its turn ends if it's busy, or by waking it in the background if its window is closed.
+- **compact first** has claude compact its conversation (`/compact`) before it's told to move on, so the next
+  checkpoint's turns don't all re-send it. It shows the conversation's size, and starts on at 50k tokens or more unless
+  it's already been compacted; space, `i` or ⏎ toggles it. It isn't shown when there's no checkpoint left to go on to.
+  Compacting usually takes under a minute, and claude is told as soon as it's done (or after 3 minutes, with a warning, if it
+  doesn't finish). A closed claude is woken for it; a busy one isn't compacted, and the board says so. `a` while
+  claude is still writing the message leaves the checkbox as it starts.
 - A step that's done without changing anything (an investigation, say) has no diff to approve, so
   `d` on it offers to mark its checkpoint done instead (y to confirm). Nothing is committed, and
   claude is told just as if you'd approved a commit.
@@ -561,7 +567,7 @@ thread's details, checkpoints, messages and plan, and most of what the board's k
 - wake its claude, send it a message (pasted in, or waking it), or open its window on the computer;
 - move it between columns, put it in Local or bring it back, rebase it, finish or archive it;
 - review the step's diff, with claude's last reply, and approve it: claude drafts the commit message, and you
-  edit it in the page's commit form, as with `d` and `a`;
+  edit it in the page's commit form, as with `d` and `a`, **compact first** included;
 - look through the thread's whole diff;
 - open its PR, with the pop quiz and the PR form in the page (or without the quiz), push to it and merge it;
 - open its claude in the Claude app, if Remote Control is on for it (see below).

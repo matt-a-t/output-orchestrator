@@ -761,6 +761,9 @@ textarea {
 .choice:has(input:checked) {
 	border-color: var(--accent);
 }
+.compact-first {
+	margin-top: 12px;
+}
 .quiz-review {
 	padding-left: 0;
 	list-style: none;

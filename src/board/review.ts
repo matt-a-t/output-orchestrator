@@ -18,13 +18,13 @@ import { inWorktree } from './worktree.js';
 /**
  * Approve the step with its message already written (by a client, in its own commit form, after stageStep):
  * commit what stageStep staged, the changes that were reviewed (not any claude made since), tick off its
- * checkpoint and tell claude to move on, with `compact` compacting its conversation first.
+ * checkpoint and tell claude to move on, compacting its conversation first if the form says to.
  */
-export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm, { compact = false } = {}) {
+export async function commitStep(board: Board, cwd: string, thread: Thread, form: CommitForm) {
 	const waiting = await canTell(board, thread);
 	if (!(await hasStaged(cwd))) return board.setMessage('Nothing to commit');
 	await commit(cwd, `${form.message}\n`);
-	const done = await finishStep(board, thread, waiting, form.message, form.notes, compact);
+	const done = await finishStep(board, thread, waiting, form.message, form.notes, form.compact);
 	board.setMessage(`Committed step on ${thread.branch ?? cwd}${done}${form.notes ? ' (with your comments)' : ''}`);
 }
 

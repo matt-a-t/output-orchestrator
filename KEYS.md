@@ -98,6 +98,7 @@ once you start editing one, vim-style, so letters are keys until then.
 |---|---|
 | `j`/`k` `↑`/`↓` `tab` | move between fields (`shift-tab` back too) |
 | `h`/`l` `←`/`→` `space` | on a choice field: change it (project, colour, priority, …; `space` goes forward). On the new thread's ticket: pick one of your recent tickets |
+| `space` `i` `⏎` | on the commit form's **compact first**: turn it on or off (`h`/`l` too) |
 | `1`–`4` | in the pop quiz: pick that choice |
 | `s` | in the pop quiz: skip it (also while claude is writing it) |
 | `y` / `n` | on the pop quiz results, when you got any wrong: open the PR anyway / don't |

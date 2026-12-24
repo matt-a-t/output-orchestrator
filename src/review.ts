@@ -7,7 +7,7 @@ import { diffArgs, type DiffKind } from './git.js';
 import { checksLabel, mergeLabel, openPrInBrowser, prHost, type PrDetails, type ReviewComment, type ReviewEvent } from './prHost.js';
 import type { Thread } from './state.js';
 import { OO_COMMAND } from './status.js';
-import { commitFormText, parseCommitForm, type CommitForm } from './formText.js';
+import { commitFormText, parseCommitForm, type CommitForm, type CompactBox } from './formText.js';
 import { lastAssistantText } from './transcripts.js';
 import { viewerShellCommand, type ViewKey } from './viewSpec.js';
 import { clientWidth, CLOSED, confirmPopup, popup, shellQuote, type PopupOptions, type ProgressPopup } from './tmux.js';
@@ -377,17 +377,18 @@ export async function draftCommit(cwd: string, thread: Thread, signal?: AbortSig
 /**
  * In `progress`, have claude draft the commit message (q cancels), then edit it in the commit form,
  * or take it as it is if a was pressed while claude wrote it. The thread's saved draft (`oo thread draft
- * commit`) skips the wait and goes straight to the form. null if cancelled.
+ * commit`) skips the wait and goes straight to the form. `compact` is the form's checkbox, taken as it starts
+ * with a. null if cancelled.
  */
-export async function writeCommit(progress: ProgressPopup, cwd: string, thread: Thread): Promise<CommitForm | null> {
+export async function writeCommit(progress: ProgressPopup, cwd: string, thread: Thread, compact?: CompactBox): Promise<CommitForm | null> {
 	const saved = thread.drafts?.commit;
 	if (saved) {
-		const edited = await progress.edit(commitFormText(saved), 'commit');
+		const edited = await progress.edit(commitFormText(saved, { compact }), 'commit');
 		return edited === CLOSED ? null : parseCommitForm(edited);
 	}
 	const drafted = await progress.cancellable('claude is writing the commit message', signal => draftCommit(cwd, thread, signal));
 	if (drafted === CLOSED) return null;
-	if (drafted && progress.accepted()) return { message: drafted, notes: '' };
-	const edited = await progress.edit(drafted ? commitFormText(drafted) : commitFormText('', "claude couldn't write a commit message; write one."), 'commit');
+	if (drafted && progress.accepted()) return { message: drafted, notes: '', compact: compact?.on ?? false };
+	const edited = await progress.edit(commitFormText(drafted ?? '', { note: drafted ? undefined : "claude couldn't write a commit message; write one.", compact }), 'commit');
 	return edited === CLOSED ? null : parseCommitForm(edited);
 }

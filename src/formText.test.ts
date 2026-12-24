@@ -33,12 +33,16 @@ test('the page can take it as it is: it imports only types', () => {
 });
 
 test('the commit form: read what the server sends, and answer it as the server reads it', () => {
-	assert.deepEqual(readCommitFormText(commitFormText('Add it', "claude couldn't")), { message: 'Add it', note: "claude couldn't" });
+	assert.deepEqual(readCommitFormText(commitFormText('Add it', { note: "claude couldn't" })), { message: 'Add it', note: "claude couldn't" });
 	assert.deepEqual(readCommitFormText(commitFormText('Add it')), { message: 'Add it' });
 	assert.deepEqual(readCommitFormText('not json'), { message: '' });
-	assert.deepEqual(parseCommitForm(commitFormReply({ message: ' Add it ', notes: ' well done ' })), { message: 'Add it', notes: 'well done' });
+	assert.deepEqual(parseCommitForm(commitFormReply({ message: ' Add it ', notes: ' well done ', compact: true })), { message: 'Add it', notes: 'well done', compact: true });
+	const compact = { on: true, label: 'compact first (180k tokens)' };
+	assert.deepEqual(readCommitFormText(commitFormText('Add it', { compact })), { message: 'Add it', compact });
+	// A client from before the checkbox answers without it.
+	assert.deepEqual(parseCommitForm(JSON.stringify({ message: 'Add it', notes: '' })), { message: 'Add it', notes: '', compact: false });
 	// An empty message cancels.
-	assert.equal(parseCommitForm(commitFormReply({ message: '  ', notes: 'x' })), null);
+	assert.equal(parseCommitForm(commitFormReply({ message: '  ', notes: 'x', compact: true })), null);
 });
 
 test('the quiz: read its answer and results forms, and answer each as the server reads it', () => {

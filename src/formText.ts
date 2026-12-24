@@ -5,34 +5,47 @@
 
 import type { Answers, Grade, Quiz } from './quiz.js';
 
-// The commit form: JSON { message, note } in, { message, notes } back.
+// The commit form: JSON { message, note, compact: { on, label } } in, { message, notes, compact } back.
 
-/** What the commit form edits: the commit message and comments for claude. An empty message means cancelled. */
-export type CommitForm = { message: string; notes: string };
+/**
+ * What the commit form edits: the commit message, comments for claude and whether to compact its conversation
+ * before it goes on. An empty message means cancelled.
+ */
+export type CommitForm = { message: string; notes: string; compact: boolean };
 
-/** What the commit form is opened on: the drafted message and a note shown under it. */
-export function commitFormText(message: string, note?: string): string {
-	return JSON.stringify({ message, note });
+/** The form's compact checkbox: whether it starts on, and what it says. */
+export type CompactBox = { on: boolean; label: string };
+
+/** What the commit form is opened on: the drafted message, a note shown under it and the compact checkbox (left out without one). */
+export function commitFormText(message: string, { note, compact }: { note?: string; compact?: CompactBox } = {}): string {
+	return JSON.stringify({ message, note, compact });
 }
 
-/** commitFormText read back, for a form to show: the message to start from and the note, if any. */
-export function readCommitFormText(text: string): { message: string; note?: string } {
+/** commitFormText read back, for a form to show: the message to start from, and the note and compact checkbox, if any. */
+export function readCommitFormText(text: string): { message: string; note?: string; compact?: CompactBox } {
 	try {
-		const { message, note } = JSON.parse(text) as { message?: unknown; note?: unknown };
-		return { message: typeof message === 'string' ? message : '', ...(typeof note === 'string' && note && { note }) };
+		const { message, note, compact } = JSON.parse(text) as { message?: unknown; note?: unknown; compact?: Partial<CompactBox> };
+		return {
+			message: typeof message === 'string' ? message : '',
+			...(typeof note === 'string' && note && { note }),
+			...(typeof compact?.label === 'string' && { compact: { on: compact.on === true, label: compact.label } }),
+		};
 	} catch {
 		return { message: '' };
 	}
 }
 
 /** The answer to the commit form: what was written (an empty message cancels). */
-export const commitFormReply = (form: CommitForm): string => JSON.stringify({ message: form.message, notes: form.notes });
+export const commitFormReply = (form: CommitForm): string => JSON.stringify({ message: form.message, notes: form.notes, compact: form.compact });
 
-/** Read back the commit form once submitted; null if it was cancelled or the message left empty. */
+/**
+ * Read back the commit form once submitted; null if it was cancelled or the message left empty. A client from
+ * before the compact checkbox doesn't answer it, which leaves it off.
+ */
 export function parseCommitForm(text: string): CommitForm | null {
 	try {
-		const { message, notes } = JSON.parse(text) as Partial<CommitForm>;
-		return message?.trim() ? { message: message.trim(), notes: notes?.trim() ?? '' } : null;
+		const { message, notes, compact } = JSON.parse(text) as Partial<CommitForm>;
+		return message?.trim() ? { message: message.trim(), notes: notes?.trim() ?? '', compact: compact === true } : null;
 	} catch {
 		return null;
 	}

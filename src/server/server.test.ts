@@ -278,10 +278,12 @@ test('approving a step is one command: staged, its message written in the client
 	await git(project, 'config', 'user.email', 't@t');
 	// An imported thread, working in the project's own checkout, with its message drafted (so no claude is run).
 	const { core } = await served(undefined, {}, { dir });
-	const todos = [{ subject: 'The step', status: 'review' as const }];
+	const todos = [{ subject: 'The step', status: 'review' as const }, { subject: 'The next', status: 'pending' as const }];
+	const transcriptPath = join(dir, 's1.jsonl');
+	writeFileSync(transcriptPath, `${JSON.stringify({ type: 'assistant', timestamp: '2026-01-01T00:00:00Z', message: { usage: { input_tokens: 180_000 } } })}\n`);
 	core.setState(s => ({
 		...s,
-		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', todos, drafts: { commit: 'Add the new file' } }],
+		threads: [{ id: '1', title: 't', plan: '', project: 'p', column: 'active', cwd: project, branch: 'work', createdAt: '', updatedAt: '', transcriptPath, todos, drafts: { commit: 'Add the new file' } }],
 	}));
 	const connection = await client(dir);
 	connection.declare(['ask', 'edit']);
@@ -305,7 +307,7 @@ test('approving a step is one command: staged, its message written in the client
 	writeFileSync(join(project, 'new.txt'), 'new\n');
 	const cancelled = await approve(() => null);
 	assert.equal(cancelled.message, '⚠ Commit cancelled (changes left staged)');
-	assert.deepEqual(forms, [[' commit ', 'commit', { message: 'Add the new file' }]]);
+	assert.deepEqual(forms, [[' commit ', 'commit', { message: 'Add the new file', compact: { on: true, label: 'compact first (180k tokens)' } }]]);
 
 	const approved = await approve(text => {
 		// claude, still at work while the message is written: not part of the step that was reviewed.

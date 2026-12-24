@@ -7,7 +7,7 @@ import { loadState, type Thread } from '../state.js';
 import type { Status } from '../status.js';
 import { fakeCommand, git, gitFixture } from '../testHelpers.js';
 import { threadWindowName } from '../tmux.js';
-import { compactPrompt, startCompactions } from './compact.js';
+import { compactBox, compactPrompt, startCompactions } from './compact.js';
 import { startMessageDelivery } from './messages.js';
 import { commitStep } from './review.js';
 
@@ -61,7 +61,7 @@ async function setup(t: TestContext, { status = 'stopped' as Status, open = true
 	const said: string[] = [];
 	core.onSay(message => said.push(message));
 	const now = () => core.state().threads[0]!;
-	const approve = () => commitStep(core.board, project, now(), { message: 'Add it', notes: '' }, { compact: true });
+	const approve = () => commitStep(core.board, project, now(), { message: 'Add it', notes: '', compact: true });
 	const start = (c = core, timeout = 60_000) => t.after(startCompactions(c, { every: 20, settle: 20, timeout }));
 	return { core, newCore, tmux, transcript, live, said, now, approve, start, close: () => tmux.answer(answers(false)) };
 }
@@ -153,7 +153,7 @@ test('messages, and a second approval, wait until claude has been told of the fi
 	const { core, tmux, transcript, now, start } = await setup(t, { thread: { inbox: [message], afterCompact: { prompt: 'go on', sentAt: Date.now() } } });
 	t.after(startMessageDelivery(core));
 	start();
-	await commitStep(core.board, now().cwd!, now(), { message: 'Add it', notes: '' });
+	await commitStep(core.board, now().cwd!, now(), { message: 'Add it', notes: '', compact: false });
 	await pause();
 	assert.deepEqual(tmux.inputs(), []);
 	assert.equal(now().inbox!.length, 2);
@@ -179,4 +179,19 @@ test('the compact prompt is one short line, for claude to take it as a command',
 	const prompt = compactPrompt([{ subject: `a\nb ${'x'.repeat(1000)}`, status: 'pending' }], 0);
 	assert.ok(!prompt.includes('\n'));
 	assert.ok(prompt.length < 600, `${prompt.length}`);
+});
+
+test('the checkbox starts on for a big conversation not yet compacted, and is only there with a next step to go on to', async t => {
+	const { now, transcript } = await setup(t);
+	assert.deepEqual(compactBox(now()), { on: true, label: 'compact first (100k tokens)' });
+	const small = join(now().cwd!, 'small.jsonl');
+	writeFileSync(small, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { usage: { input_tokens: 49_000 } } }));
+	assert.deepEqual(compactBox({ ...now(), transcriptPath: small }), { on: false, label: 'compact first (49k tokens)' });
+	assert.equal(compactBox({ ...now(), todos: [TODOS[0]!] }), undefined);
+	// What's left waits for the merge, so claude is told to stop.
+	assert.equal(compactBox({ ...now(), todos: [TODOS[0]!, { ...TODOS[1]!, afterMerge: true }] }), undefined);
+	assert.equal(compactBox({ ...now(), transcriptPath: undefined }), undefined);
+	assert.equal(compactBox({ ...now(), afterCompact: { prompt: 'go on' } }), undefined);
+	transcript('compacted');
+	assert.deepEqual(compactBox(now()), { on: false, label: 'compact first (~20k tokens, already compacted)' });
 });

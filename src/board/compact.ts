@@ -3,11 +3,14 @@
 
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BoardCore } from '../core/core.js';
+import { nextTodo } from '../boardRules.js';
 import { errorMessage } from '../errors.js';
+import type { CompactBox } from '../formText.js';
 import { compactedSince } from '../idle.js';
 import type { Thread, Todo } from '../state.js';
 import { pasteInto, threadWindowName, windowNames } from '../tmux.js';
-import { contextUse } from '../transcripts.js';
+import { approvedTodo, merged, setTodoStatus } from '../threads.js';
+import { contextUse, formatTokens, worthFreshStart } from '../transcripts.js';
 import type { Board } from './board.js';
 import { atPrompt, wakeThread } from './claude.js';
 import { tellClaude } from './messages.js';
@@ -17,6 +20,21 @@ export const COMPACT_TIMEOUT = 3 * 60_000;
 
 // One line, and short: claude takes a long paste as an attachment, not as a command.
 const MAX_SUBJECT = 200;
+
+/**
+ * The commit form's compact checkbox for approving the thread's step: on if its conversation is big enough to be worth
+ * it (worthFreshStart). Undefined, for no checkbox, with no checkpoint left to go on to, no conversation yet, or while
+ * it's still compacting since the last step.
+ */
+export function compactBox(thread: Thread): CompactBox | undefined {
+	const todos = thread.todos ?? [];
+	const item = approvedTodo(todos);
+	const next = nextTodo(item === -1 ? todos : setTodoStatus(todos, item, 'done'), merged(thread));
+	const use = thread.transcriptPath ? contextUse(thread.transcriptPath, { fresh: true }) : undefined;
+	if (next === -1 || !use || thread.afterCompact) return;
+	const size = use.compacted ? `~${formatTokens(use.tokens)} tokens, already compacted` : `${formatTokens(use.tokens)} tokens`;
+	return { on: worthFreshStart(use), label: `compact first (${size})` };
+}
 
 /** The /compact sent before going on to checkpoint `next` of `todos`, saying what its summary should keep. */
 export function compactPrompt(todos: Todo[], next: number): string {
