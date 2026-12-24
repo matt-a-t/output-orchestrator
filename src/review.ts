@@ -378,17 +378,19 @@ export async function draftCommit(cwd: string, thread: Thread, signal?: AbortSig
  * In `progress`, have claude draft the commit message (q cancels), then edit it in the commit form,
  * or take it as it is if a was pressed while claude wrote it. The thread's saved draft (`oo thread draft
  * commit`) skips the wait and goes straight to the form. `compact` is the form's checkbox, taken as it starts
- * with a. null if cancelled.
+ * with a, and maybe still being decided (by Jev, see jevBox) while claude writes. null if cancelled.
  */
-export async function writeCommit(progress: ProgressPopup, cwd: string, thread: Thread, compact?: CompactBox): Promise<CommitForm | null> {
+export async function writeCommit(progress: ProgressPopup, cwd: string, thread: Thread, compact?: CompactBox | Promise<CompactBox>): Promise<CommitForm | null> {
 	const saved = thread.drafts?.commit;
 	if (saved) {
-		const edited = await progress.edit(commitFormText(saved, { compact }), 'commit');
+		if (compact instanceof Promise) progress.status('asking Jev whether to compact');
+		const edited = await progress.edit(commitFormText(saved, { compact: await compact }), 'commit');
 		return edited === CLOSED ? null : parseCommitForm(edited);
 	}
 	const drafted = await progress.cancellable('claude is writing the commit message', signal => draftCommit(cwd, thread, signal));
 	if (drafted === CLOSED) return null;
-	if (drafted && progress.accepted()) return { message: drafted, notes: '', compact: compact?.on ?? false };
-	const edited = await progress.edit(commitFormText(drafted ?? '', { note: drafted ? undefined : "claude couldn't write a commit message; write one.", compact }), 'commit');
+	const box = await compact;
+	if (drafted && progress.accepted()) return { message: drafted, notes: '', compact: box?.on ?? false };
+	const edited = await progress.edit(commitFormText(drafted ?? '', { note: drafted ? undefined : "claude couldn't write a commit message; write one.", compact: box }), 'commit');
 	return edited === CLOSED ? null : parseCommitForm(edited);
 }

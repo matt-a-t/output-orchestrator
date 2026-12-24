@@ -16,6 +16,7 @@ const project = (compose?: { files: string[]; name?: string }): Project => ({
 	tracker: 'none',
 	jiraSite: '',
 	jiraProject: '',
+	jev: false,
 	container: { image: 'oo-thread', ports: [], allow: [], ...(compose ? { compose } : {}) },
 });
 

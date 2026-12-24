@@ -208,6 +208,7 @@ ask it to file one for its work, writing the description for the ticket's reader
   Compacting usually takes under a minute, and claude is told as soon as it's done (or after 3 minutes, with a warning, if it
   doesn't finish). A closed claude is woken for it; a busy one isn't compacted, and the board says so. `a` while
   claude is still writing the message leaves the checkbox as it starts.
+  [Jev](#asking-jev-whether-to-compact) can decide whether it starts on.
 - A step that's done without changing anything (an investigation, say) has no diff to approve, so
   `d` on it offers to mark its checkpoint done instead (y to confirm). Nothing is committed, and
   claude is told just as if you'd approved a commit.
@@ -222,6 +223,33 @@ ask it to file one for its work, writing the description for the ticket's reader
 
 Confirmations (quit, archive, resuming a busy thread) all take `y`; resuming a large, cold context also
 takes `n` for a fresh start. Any other key cancels.
+
+### Asking Jev whether to compact
+
+Some checkpoints build on what was said in the conversation, and compacting before one loses details. With **ask jev**
+on in the projects screen (`P`; off by default), approving a step whose **compact first** would start on asks
+[Jev](https://docs.typesafe.ai), TypeSafe's hosted yes/no model, whether the next checkpoint depends on details that the
+plan, checkpoints and commit message don't record. If it's likely (50% or more), the checkbox starts off. The
+checkbox says what Jev thought, and you can still change it:
+
+```
+[ ] compact first (180k tokens) · Jev: next step likely needs this conversation (82%)
+```
+
+Jev gets 1.5 seconds, while claude writes the commit message if it isn't saved already. With no key, an error or no
+answer in time, the checkbox starts on and says why.
+
+It needs a key from the [TypeSafe console](https://console.typesafe.ai/keys), exported as `TYPESAFE_API_KEY` in the
+shell you start `oo` from (`oo server restart` for a server that's already running). To keep it out of your `~/.bashrc`,
+put the `export` line in a file only you can read (`chmod 600`), e.g. `~/.config/typesafe/config`, and load that from
+`~/.bashrc`: `[ -r ~/.config/typesafe/config ] && . ~/.config/typesafe/config`.
+
+Each time, this is sent to `api.typesafe.ai`: the thread's plan (its first 20,000 characters), its checkpoints and
+their statuses, the commit message if claude has saved one, and the end of claude's last reply (6,000 characters).
+The diff, your comments and the rest of the conversation aren't. TypeSafe's
+[privacy policy](https://typesafe.ai/legal/privacy-policy) says it doesn't train models on what you send without your
+consent; it gives no fixed period for how long it's kept, so leave this off for a project whose plans shouldn't leave
+your machine.
 
 ### A shell on the thread
 

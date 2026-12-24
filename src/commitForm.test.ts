@@ -75,6 +75,21 @@ test("a commit draft claude saved opens the form at once, without claude writing
 	assert.deepEqual(readCommitFormText(opened), { message: 'Add the drafts', compact });
 });
 
+test('the form waits for a checkbox still being decided, saying so when nothing else is shown', async () => {
+	const shown: string[] = [];
+	const progress = {
+		status: (text: string) => void shown.push(text),
+		cancellable: async () => 'Drafted',
+		accepted: () => false,
+		edit: async (text: string) => (shown.push(readCommitFormText(text).compact!.label), JSON.stringify({ message: 'Add it', notes: '' })),
+	} as unknown as ProgressPopup;
+	const decided = Promise.resolve({ on: false, label: 'decided' });
+	await writeCommit(progress, '/nowhere', { drafts: { commit: 'Add it' } } as Thread, decided);
+	assert.deepEqual(shown.splice(0), ['asking Jev whether to compact', 'decided']);
+	await writeCommit(progress, '/nowhere', {} as Thread, decided);
+	assert.deepEqual(shown, ['decided']);
+});
+
 test('a while claude writes the message takes the compact checkbox as it starts', async () => {
 	const progress = { cancellable: async () => 'Add it', accepted: () => true, edit: () => assert.fail('the form opened') } as unknown as ProgressPopup;
 	const accept = (compact?: CompactBox) => writeCommit(progress, '/nowhere', {} as Thread, compact);

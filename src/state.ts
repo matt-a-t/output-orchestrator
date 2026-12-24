@@ -92,6 +92,8 @@ const ProjectSchema = z.object({
 	tracker: z.enum(TRACKERS).default('none'),
 	jiraSite: z.string().default(''),
 	jiraProject: z.string().default(''),
+	// Ask Jev whether the compact checkbox starts on (see jev.ts). Off unless chosen: it sends thread content to TypeSafe.
+	jev: z.boolean().default(false),
 	// Unset: threads run on the host.
 	container: ContainerSchema.optional(),
 });
@@ -249,7 +251,7 @@ export function isHome(project: Project, home = homedir()): boolean {
 export function withHome(state: State, home = homedir()): State {
 	if (state.projects.some(p => isHome(p, home))) return state;
 	const name = state.projects.some(p => p.name === 'home') ? '~' : 'home';
-	const project: Project = { name, abbrev: '', path: home, worktrees: false, color: 'white', wakePrompt: '', closeIdleAfter: DEFAULT_CLOSE_IDLE_AFTER, hooks: {}, commands: [], tracker: 'none', jiraSite: '', jiraProject: '' };
+	const project: Project = { name, abbrev: '', path: home, worktrees: false, color: 'white', wakePrompt: '', closeIdleAfter: DEFAULT_CLOSE_IDLE_AFTER, hooks: {}, commands: [], tracker: 'none', jiraSite: '', jiraProject: '', jev: false };
 	return { ...state, projects: [...state.projects, project] };
 }
 

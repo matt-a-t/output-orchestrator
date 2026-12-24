@@ -7,10 +7,11 @@ import { nextTodo } from '../boardRules.js';
 import { errorMessage } from '../errors.js';
 import type { CompactBox } from '../formText.js';
 import { compactedSince } from '../idle.js';
+import { askJev, NEEDS_CONVERSATION } from '../jev.js';
 import type { Thread, Todo } from '../state.js';
 import { pasteInto, threadWindowName, windowNames } from '../tmux.js';
 import { approvedTodo, merged, setTodoStatus } from '../threads.js';
-import { contextUse, formatTokens, worthFreshStart } from '../transcripts.js';
+import { contextUse, formatTokens, lastAssistantTextAsync, worthFreshStart } from '../transcripts.js';
 import type { Board } from './board.js';
 import { atPrompt, wakeThread } from './claude.js';
 import { tellClaude } from './messages.js';
@@ -21,19 +22,38 @@ export const COMPACT_TIMEOUT = 3 * 60_000;
 // One line, and short: claude takes a long paste as an attachment, not as a command.
 const MAX_SUBJECT = 200;
 
+/** The thread's checkpoints once its step is approved, and the one claude goes on to (-1 for none). */
+function afterApproval(thread: Thread): { todos: Todo[]; next: number } {
+	const todos = thread.todos ?? [];
+	const item = approvedTodo(todos);
+	const ticked = item === -1 ? todos : setTodoStatus(todos, item, 'done');
+	return { todos: ticked, next: nextTodo(ticked, merged(thread)) };
+}
+
 /**
  * The commit form's compact checkbox for approving the thread's step: on if its conversation is big enough to be worth
  * it (worthFreshStart). Undefined, for no checkbox, with no checkpoint left to go on to, no conversation yet, or while
  * it's still compacting since the last step.
  */
 export function compactBox(thread: Thread): CompactBox | undefined {
-	const todos = thread.todos ?? [];
-	const item = approvedTodo(todos);
-	const next = nextTodo(item === -1 ? todos : setTodoStatus(todos, item, 'done'), merged(thread));
+	const { next } = afterApproval(thread);
 	const use = thread.transcriptPath ? contextUse(thread.transcriptPath, { fresh: true }) : undefined;
 	if (next === -1 || !use || thread.afterCompact) return;
 	const size = use.compacted ? `~${formatTokens(use.tokens)} tokens, already compacted` : `${formatTokens(use.tokens)} tokens`;
 	return { on: worthFreshStart(use), label: `compact first (${size})` };
+}
+
+/**
+ * compactBox's checkbox once Jev has said whether the next step still needs the conversation, starting it off if so,
+ * and its label saying what Jev thought. Without an answer it stays on. Never rejects.
+ */
+export async function jevBox(box: CompactBox, thread: Thread): Promise<CompactBox> {
+	const reply = thread.transcriptPath ? await lastAssistantTextAsync(thread.transcriptPath) : undefined;
+	const needs = await askJev({ plan: thread.plan, ...afterApproval(thread), commit: thread.drafts?.commit, reply });
+	if (typeof needs !== 'number') return { ...box, label: `${box.label} · Jev didn't answer: ${needs.problem}` };
+	const on = needs < NEEDS_CONVERSATION;
+	const percent = Math.round((on ? 1 - needs : needs) * 100);
+	return { on, label: `${box.label} · Jev: next step likely ${on ? "doesn't need" : 'needs'} this conversation (${percent}%)` };
 }
 
 /** The /compact sent before going on to checkpoint `next` of `todos`, saying what its summary should keep. */

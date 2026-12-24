@@ -8,7 +8,7 @@ import { Footer } from './footer.js';
 import { NewThread } from './newThread.js';
 
 const project: Project = {
-	name: 'app', abbrev: '', path: '/tmp/app', worktrees: true, color: 'cyan', wakePrompt: '', closeIdleAfter: 30, hooks: {}, commands: [], tracker: 'none', jiraSite: '', jiraProject: '',
+	name: 'app', abbrev: '', path: '/tmp/app', worktrees: true, color: 'cyan', wakePrompt: '', closeIdleAfter: 30, hooks: {}, commands: [], tracker: 'none', jiraSite: '', jiraProject: '', jev: false,
 };
 // Only what the form reads while it renders.
 const board = { project: () => project, state: () => ({ projects: [project] }) as unknown as State, setMessage: () => {} } as unknown as ClientBoard;

@@ -64,6 +64,7 @@ async function projectCommand(args: string[]): Promise<number> {
 			tracker: 'none' as const,
 			jiraSite: '',
 			jiraProject: '',
+			jev: false,
 		};
 		return changeProjects({ op: 'saveProject', project }, `Added ${project.name} → ${path}${project.worktrees ? '' : ' (not a git repo: threads run there directly)'}`);
 	}

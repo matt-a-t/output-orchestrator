@@ -16,6 +16,7 @@ const project = (p: Partial<Project>): Project => ({
 	tracker: 'none',
 	jiraSite: '',
 	jiraProject: '',
+	jev: false,
 	...p,
 });
 const jira = project({ tracker: 'jira', jiraSite: 'example.atlassian.net', jiraProject: 'AV' });

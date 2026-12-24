@@ -22,6 +22,7 @@ const project: Project & { container: { image: string; allow: string[]; ports: n
 	tracker: 'none',
 	jiraSite: '',
 	jiraProject: '',
+	jev: false,
 	container: { image: 'oo-thread', allow: ['pypi.org'], ports: [3000, 5173] },
 };
 const thread = { project: 'app', id: '7' };

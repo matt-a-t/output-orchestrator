@@ -5,9 +5,9 @@ import { test, type TestContext } from 'node:test';
 import { BoardCore } from '../core/core.js';
 import { loadState, type Thread } from '../state.js';
 import type { Status } from '../status.js';
-import { fakeCommand, git, gitFixture } from '../testHelpers.js';
+import { fakeCommand, git, gitFixture, mockJev } from '../testHelpers.js';
 import { threadWindowName } from '../tmux.js';
-import { compactBox, compactPrompt, startCompactions } from './compact.js';
+import { compactBox, compactPrompt, jevBox, startCompactions } from './compact.js';
 import { startMessageDelivery } from './messages.js';
 import { commitStep } from './review.js';
 
@@ -194,4 +194,26 @@ test('the checkbox starts on for a big conversation not yet compacted, and is on
 	assert.equal(compactBox({ ...now(), afterCompact: { prompt: 'go on' } }), undefined);
 	transcript('compacted');
 	assert.deepEqual(compactBox(now()), { on: false, label: 'compact first (~20k tokens, already compacted)' });
+});
+
+test('Jev starts the checkbox off when the next step likely needs the conversation, and leaves it on otherwise', async t => {
+	const { now } = await setup(t, { thread: { plan: 'The plan', drafts: { commit: 'Add it' } } });
+	const box = compactBox(now())!;
+	const asked = async (t: TestContext, answer: Parameters<typeof mockJev>[1]) => {
+		const calls = mockJev(t, answer);
+		return { box: await jevBox(box, now()), calls };
+	};
+	await t.test('needed', async t => {
+		const { box, calls } = await asked(t, 0.82);
+		assert.deepEqual(box, { on: false, label: 'compact first (100k tokens) · Jev: next step likely needs this conversation (82%)' });
+		// The step being approved is sent as done.
+		assert.deepEqual(calls[0]!.body.state, { plan: 'The plan', checkpoints: [{ subject: 'first', status: 'done' }, { subject: 'second', status: 'pending' }], next_checkpoint: 'second', commit_message: 'Add it' });
+	});
+	await t.test('on the threshold', async t => assert.equal((await asked(t, 0.5)).box.on, false));
+	await t.test('not needed', async t => {
+		assert.deepEqual((await asked(t, 0.1)).box, { on: true, label: "compact first (100k tokens) · Jev: next step likely doesn't need this conversation (90%)" });
+	});
+	await t.test('no answer', async t => {
+		assert.deepEqual((await asked(t, () => new Response('', { status: 500 }))).box, { on: true, label: "compact first (100k tokens) · Jev didn't answer: HTTP 500" });
+	});
 });
