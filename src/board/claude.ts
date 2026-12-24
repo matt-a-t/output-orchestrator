@@ -57,6 +57,12 @@ export function stalled(board: Pick<Board, 'statuses' | 'liveWindows'>, thread: 
 	return isStalled(board.liveWindows().has(threadWindowName(thread.id)), board.statuses()[thread.id]);
 }
 
+/** Stopped, or just reopened (idle): not one that's working or waiting on a question, where the paste would land as an answer. */
+export async function atPrompt(board: Pick<Board, 'statuses'>, thread: Thread): Promise<boolean> {
+	const status = board.statuses()[thread.id];
+	return (status === 'stopped' || status === 'idle') && (await windowNames()).includes(threadWindowName(thread.id));
+}
+
 /**
  * Jump to the thread's claude window, starting claude in `cwd` (resuming the thread if it can) if needed.
  * `background` starts it without leaving the board; `resumeAnyway` skips the check for it being open elsewhere.

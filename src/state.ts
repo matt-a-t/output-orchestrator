@@ -139,6 +139,9 @@ const ThreadSchema = z.preprocess(
 		// Its plan was approved in a large conversation: once that claude has saved the checkpoints and stopped,
 		// the board swaps it for a fresh one on the plan (see startFreshStarts). Cleared by any move.
 		freshStart: z.boolean().optional(),
+		// Its step was approved with its claude compacted first: what to tell that claude once it's done (see
+		// startCompactions), and when it was sent /compact (ms), unset while it's still being woken for it.
+		afterCompact: z.object({ prompt: z.string(), sentAt: z.number().optional() }).optional(),
 		// Imported threads (see transcripts.ts) keep running where they were started instead of in a worktree.
 		cwd: z.string().optional(),
 		// Set when the thread's worktree is first created (see git.ts); the branch outlives the worktree.

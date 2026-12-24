@@ -141,7 +141,8 @@ export type FakeAnswer = { stdout?: string; exitCode?: number };
 /**
  * Put a fake `name` (gh, tmux) first on PATH for this test. It answers calls whose arguments start with one
  * of `answers`' keys (the longest that matches) and fails any other, so it never hands off to the real one.
- * `calls()` lists each call's arguments, `inputs()` what was piped to calls with `--body-file -`, and `answer`
+ * `calls()` lists each call's arguments, `inputs()` what was piped to calls with `--body-file -` (or tmux's
+ * `load-buffer`, i.e. what was pasted), and `answer`
  * changes the answers for the calls after it.
  */
 export function fakeCommand(
@@ -158,7 +159,7 @@ const { appendFileSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 // Only read stdin when it's what the call is about, so a call with nothing piped in doesn't hang.
 const body = args.findIndex((a, i) => a === '--body-file' && args[i + 1] === '-');
-const input = body === -1 ? undefined : readFileSync(0, 'utf8');
+const input = body === -1 && args[0] !== 'load-buffer' ? undefined : readFileSync(0, 'utf8');
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input }) + '\\n');
 const answers = JSON.parse(readFileSync(${JSON.stringify(answersFile)}, 'utf8'));
 const line = args.join(' ');

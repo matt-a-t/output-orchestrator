@@ -25,8 +25,8 @@ project checkout, never the worktree, which the container can write.
 The board's runtime is `BoardCore` (`src/core/core.ts`), plain TS with no React or Ink. It holds the state (saving it
 on change, so history.jsonl sees every write), the live data the polls keep (statuses, windows, runs, unreviewed,
 merge, jobs), and `start()`/`stop()` for every poll and loop. The polls (`core/polls.ts`) and the loops that act on
-them (requests, idle close, message delivery, fresh starts, pending Local in `board/`) are `start*(core)` functions
-that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
+them (requests, idle close, message delivery, fresh starts, compactions, pending Local in `board/`) are
+`start*(core)` functions that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
 
 The core runs in `oo server` (`src/server/`), in its own tmux window (`oo-server`), which `oo` starts when none
 is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`),

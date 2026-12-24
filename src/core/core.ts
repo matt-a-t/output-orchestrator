@@ -7,6 +7,7 @@ import { boardOn, type Board, type BoardUi } from '../board/board.js';
 import { sweepContainers } from '../board/containers.js';
 import { knownPorts, onPortsChange } from '../container.js';
 import { startFreshStarts } from '../board/claude.js';
+import { startCompactions } from '../board/compact.js';
 import { startIdleClose } from '../board/idle.js';
 import { jobTracker, type Job, type Jobs } from '../board/jobs.js';
 import { startPendingLocal } from '../board/local.js';
@@ -133,6 +134,7 @@ export class BoardCore {
 			startIdleClose(this),
 			startMessageDelivery(this),
 			startFreshStarts(this),
+			startCompactions(this),
 			startPendingLocal(this),
 			onPortsChange(() => this.#changed({ ports: new Map(knownPorts) })),
 		];
