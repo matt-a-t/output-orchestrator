@@ -77,6 +77,11 @@ test("leaving Local doesn't wait for connections still open, like a dev server's
 		// Held open, as a browser tab's would be.
 		const held = connect(port, '127.0.0.1');
 		await new Promise(resolve => held.once('connect', resolve));
+		// Connected isn't yet accepted by the forwarder, and closing its listener resets a connection it hasn't accepted.
+		// An answer shows this one is open all the way through.
+		const answer = new Promise(resolve => held.once('data', resolve));
+		held.write('hi');
+		assert.equal(String(await answer), 'one: hi');
 		const closed = new Promise(resolve => held.once('close', resolve));
 		await unforward('1');
 		await closed;

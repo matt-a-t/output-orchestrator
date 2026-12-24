@@ -31,9 +31,10 @@ test('unfinished cards take four lines and a gap, finished ones one line, and Lo
 
 // Characters that can show as text or emoji: string-width (and so Ink) counts them one cell, but some terminals
 // draw them two wide (Windows Terminal does ⚙ ⏸ ✉), which wraps full-width rows and throws Ink's redraw off.
+// Those are \p{Emoji}, as ASCII digits are too. \p{Extended_Pictographic} also takes in symbols with no emoji form, like ✎.
 test('badges are glyphs terminals and Ink agree on the width of', () => {
 	for (const [badge] of LEGEND)
-		for (const ch of badge) assert.ok(!/\p{Extended_Pictographic}/u.test(ch) || /\p{Emoji_Presentation}/u.test(ch), `${ch} in ${badge} can draw as a wide emoji`);
+		for (const ch of badge) assert.ok(!/\p{Emoji}/u.test(ch) || /\p{ASCII}/u.test(ch) || /\p{Emoji_Presentation}/u.test(ch), `${ch} in ${badge} can draw as a wide emoji`);
 });
 
 test("a card's first line fits the narrowest column with every mark its column can show", () => {
