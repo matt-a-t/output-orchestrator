@@ -29,7 +29,7 @@ them (requests, idle close, message delivery, fresh starts, compactions, pending
 `start*(core)` functions that return their stop function. A loop that reacts to changes uses `core.watch`, not a React effect.
 
 The core runs in `oo server` (`src/server/`), in its own tmux window (`oo-server`), which `oo` starts when none
-is listening on `DATA_DIR/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`),
+is listening on `DATA_DIR/private/oo.sock`. Its clients speak newline-delimited JSON over that socket (`server/protocol.ts`),
 or the same messages over a WebSocket (`server/web.ts`, below). The messages and the snapshot's wire form are in
 `server/wire.ts`, which imports types only so the web page can bundle it; `server/hub.ts` is what both transports
 attach their peers to. They subscribe to the snapshot (sent whole, then patched by key) and send requests. Every op a request can name is
@@ -57,7 +57,7 @@ build (`buildId`). Keep React and Ink out of `src/core/`, `src/server/` and the 
 The web page (`src/web/`, Preact, bundled by `scripts/build-web.mjs` into `dist/web`) is the other client, for the
 phone. `oo server` serves it on 127.0.0.1 (`OO_WEB_PORT`, 7420 by default; `0` turns it off), with its WebSocket on
 `/ws`; `tailscale serve` is what reaches it from the phone, and `oo web` prints the links. Every request needs the
-token in `DATA_DIR/web-token` (`server/webToken.ts`), from `?token=` once and then the cookie it sets, and the
+token in `DATA_DIR/private/web-token` (`server/webToken.ts`), from `?token=` once and then the cookie it sets, and the
 WebSocket also checks the Origin. The page (`web/connection.ts`) declares `ask` and `edit`, so a command's questions,
 waits and forms come to it as sheets (`web/app.tsx`, `web/forms.tsx`); its forms read and write the same text as the
 terminal's (`src/formText.ts`, pure so the page can bundle it). It's typechecked with its own tsconfig
@@ -73,13 +73,17 @@ path, so worktree paths, transcripts and `--resume` mean the same inside. Contai
 `claude-settings.container.json`, which runs the claude hooks with the image's `node`, and reach oo through
 `DATA_DIR/bin/oo`, which runs this checkout's `dist` (mounted read-only). After changing anything claude's
 hooks or `oo thread` run, rebuild here: containers pick it up straight away, like host threads do.
+Containers see DATA_DIR read-only, except `private/` (`privateDir`, state.ts), which `mounts` covers with an empty
+tmpfs. Anything that lets its holder act as the user (a token, a key, a socket) goes in there: read-only doesn't stop a
+container reading a secret or connecting to a socket. `oo thread` in a container uses `requests.jsonl` instead.
 The reference image and firewall are in `docker/`. To try them, build the image (see README, Containers) and
 set it on a scratch project, not on this one while you're running threads on it.
 
 ## Data files
 
-oo's data lives in `~/.local/share/output-orchestrator` (`DATA_DIR`, state.ts), private to the user. `state.json` is
-the board as it is now. `history.jsonl` gets a line for each change in a thread's life (created, moved, Local, PR, ticket,
+oo's data lives in `~/.local/share/output-orchestrator` (`DATA_DIR`, state.ts), private to the user. `private/` in it holds
+the server's socket and the web token (see Containers). `state.json` is the board as it is now.
+`history.jsonl` gets a line for each change in a thread's life (created, moved, Local, PR, ticket,
 plan), appended by `saveState` from a diff of the old and new state (`history.ts`), so every writer is covered.
 `events.jsonl` gets a line for each claude hook event (`hook.ts`). The oo skill's "Asking about how the user works"
 (`SKILL` in status.ts) tells claude how to read and join them, so describe a change to their shape there too.

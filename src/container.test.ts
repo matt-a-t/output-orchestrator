@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { configLabel, containerHome, containerName, execCommand, forThread, shellKey, mounts, NO_TOKEN, parsePorts, portsText, prepareHome, runArgs, strayContainers, threadShell, type Paths } from './container.js';
 import { claudeShellRunning } from './tmux.js';
+import { socketFile } from './server/protocol.js';
+import { tokenFile } from './server/webToken.js';
 import type { Thread } from './state.js';
 import type { Project } from './state.js';
 
@@ -47,6 +49,18 @@ test('a container sees its own worktree, not the other threads\' or their homes'
 	assert.deepEqual(m[0], { kind: 'bind', source: containerHome(paths, thread), target: paths.home });
 	// Everything else is at its host path.
 	for (const x of m.slice(1)) if (x.kind === 'bind') assert.equal(x.source, x.target);
+});
+
+test("a container can't see the board's socket or web token", () => {
+	const m = mounts(project, thread, cwd, paths, all);
+	const dir = `${paths.dataDir}/private`;
+	assert.equal(dirname(socketFile(paths.dataDir)), dir);
+	assert.equal(dirname(tokenFile(paths.dataDir)), dir);
+	const at = m.findIndex(x => x.target === dir);
+	assert.deepEqual(m[at], { kind: 'tmpfs', target: dir });
+	assert.ok(m.findIndex(x => x.target === paths.dataDir) < at);
+	// Nor through another mount, at whatever path.
+	for (const x of m) if (x.kind === 'bind') assert.ok(x.source !== dir && !x.source.startsWith(`${dir}/`), x.source);
 });
 
 test("the host runs .git's hooks and oo's settings, so the container can't change them", () => {
@@ -144,6 +158,8 @@ test('the container\'s home has the mount points ready, owned by you, and claude
 	assert.ok(statSync(join(inHome, '.local/share/oo')).isDirectory());
 	assert.ok(statSync(join(inHome, 'dev/oo')).isDirectory());
 	assert.ok(statSync(join(inHome, '.claude/settings.json')).isFile());
+	// Docker can't make the mount point for the tmpfs over it in a read-only folder.
+	assert.equal(statSync(join(local.dataDir, 'private')).mode & 0o777, 0o700);
 	// The transcript and memory directories exist on the host too, else docker makes them as root.
 	assert.ok(existsSync(join(home, '.claude/projects', work.replace(/[^a-zA-Z0-9]/g, '-'))));
 	const config = JSON.parse(readFileSync(join(inHome, '.claude.json'), 'utf8'));
